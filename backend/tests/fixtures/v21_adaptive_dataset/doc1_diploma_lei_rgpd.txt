@@ -1,0 +1,16 @@
+DIPLOMA: Decreto-Lei n.º 99/2025 — Proteção de Dados e Serviços Digitais
+Data de publicação: 2025-05-10
+
+CAPÍTULO I — Disposições Gerais
+
+Artigo 1.º — Objeto e âmbito de aplicação
+1 - O presente diploma estabelece obrigações de segurança para infraestruturas digitais críticas.
+2 - Os responsáveis pelo tratamento devem garantir:
+a) Encriptação forte de dados pessoais em repouso e em trânsito (AES-256 e TLS 1.3);
+b) Segregação estrita multitenant através de políticas Row-Level Security em PostgreSQL;
+c) Retenção mínima de registos de auditoria por 5 anos segundo o RGPD (Regulamento (UE) 2016/679).
+
+Artigo 2.º — Notificação de incidentes NIS2
+1 - Qualquer incidente significativo deve ser notificado ao CSIRT nacional no prazo de 24 horas (alerta inicial).
+a) O relatório intercalar completo segue no prazo de 72 horas nos termos da Diretiva (UE) 2022/2555 (NIS2).
+b) O não cumprimento sujeita a entidade às coimas previstas no Artigo 34.º do diploma.

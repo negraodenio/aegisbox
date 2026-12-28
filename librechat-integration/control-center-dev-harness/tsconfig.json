@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["vitest/globals"],
+    "baseUrl": ".",
+    "paths": {
+      "~/hooks": ["src/shims/hooks.ts"],
+      "@librechat/client": ["src/shims/librechat-client.tsx"],
+      "librechat-data-provider": ["src/shims/librechat-data-provider.ts"],
+      "react": ["node_modules/@types/react/index.d.ts"],
+      "react/*": ["node_modules/@types/react/*"],
+      "react-dom": ["node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["node_modules/@types/react-dom/*"],
+      "react-router-dom": ["node_modules/react-router-dom/dist/index.d.ts"],
+      "lucide-react": ["node_modules/lucide-react/dist/lucide-react.d.ts"],
+      "@testing-library/react": ["node_modules/@testing-library/react/types/index.d.ts"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.d.ts",
+    "../source-patches/client/src/components/ControlCenter/**/*.ts",
+    "../source-patches/client/src/components/ControlCenter/**/*.tsx"
+  ]
+}

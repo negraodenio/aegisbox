@@ -1,0 +1,1 @@
+function e(e){let t=e.getBoundingClientRect(),n=Math.max(t.top,0),r=Math.min(t.bottom,window.innerHeight);for(let t=e.parentElement;t!=null&&n<r;t=t.parentElement){let{overflowY:e}=getComputedStyle(t);if(e===`visible`)continue;let i=t.getBoundingClientRect();n=Math.max(n,i.top),r=Math.min(r,i.bottom)}return n<r}export{e as t};

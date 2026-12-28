@@ -1,0 +1,571 @@
+import { request } from 'librechat-data-provider';
+import type {
+  AISecurityAssessment,
+  AuditData,
+  ControlCenterSnapshot,
+  SecurityFindingRecord,
+  SecurityScanJobRecord,
+} from './types';
+
+const CONTROL_CENTER_ENDPOINT = '/api/company-data/control-center';
+const CONTROL_CENTER_AUDIT_ENDPOINT = '/api/company-data/control-center/audit';
+
+export class ControlCenterApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ControlCenterApiError';
+  }
+}
+
+async function handleResponse<T>(response: Response, fallbackMsg: string): Promise<T> {
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const parsed = await response.json();
+      if (parsed?.detail) detail = String(parsed.detail);
+    } catch {
+      /* ignore parse failures */
+    }
+    if (response.status === 401) {
+      throw new ControlCenterApiError(
+        401,
+        detail
+          ? `${detail} (HTTP 401).`
+          : 'A sessão do LibreChat expirou. Inicie sessão novamente (HTTP 401).',
+      );
+    }
+    if (response.status === 403) {
+      throw new ControlCenterApiError(
+        403,
+        detail ? `${detail} (HTTP 403).` : 'Acesso negado para esta operação (HTTP 403).',
+      );
+    }
+    throw new ControlCenterApiError(
+      response.status,
+      `${fallbackMsg} (HTTP ${response.status}${detail ? `: ${detail}` : ''}).`,
+    );
+  }
+  return (await response.json()) as T;
+}
+
+async function mutateControlCenter<T>(
+  path: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  body?: unknown,
+): Promise<T> {
+  const response = await request.authenticatedFetch(`/api/company-data/control-center${path}`, {
+    method,
+    cache: 'no-store',
+    headers: {
+      'X-TTD-Client': 'library',
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  return handleResponse<T>(response, 'Operação administrativa falhou');
+}
+
+export async function fetchControlCenterSnapshot(signal?: AbortSignal): Promise<ControlCenterSnapshot> {
+  const response = await request.authenticatedFetch(CONTROL_CENTER_ENDPOINT, { cache: 'no-store', signal });
+  signal?.throwIfAborted();
+  const snapshot = await handleResponse<ControlCenterSnapshot>(
+    response,
+    'Não foi possível consultar o Centro de Controlo',
+  );
+  signal?.throwIfAborted();
+  return snapshot;
+}
+
+export async function fetchControlCenterAudit(
+  limit = 50,
+  offset = 0,
+  signal?: AbortSignal,
+  source?: string,
+  q?: string,
+): Promise<AuditData> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const safeOffset = Math.max(0, Math.min(100_000, Math.floor(offset)));
+  const params = new URLSearchParams({ limit: String(safeLimit), offset: String(safeOffset) });
+  if (source && source !== 'all') params.set('source', source);
+  if (q && q.trim()) params.set('q', q.trim().slice(0, 64));
+  const response = await request.authenticatedFetch(
+    `${CONTROL_CENTER_AUDIT_ENDPOINT}?${params.toString()}`,
+    { cache: 'no-store', signal },
+  );
+  signal?.throwIfAborted();
+  return handleResponse<AuditData>(response, 'Não foi possível consultar o registo de auditoria');
+}
+
+export async function triggerSecurityScan(scannerId: string, targetId: string): Promise<{ job: SecurityScanJobRecord }> {
+  return mutateControlCenter('/security/scans', 'POST', { scanner_id: scannerId, target_id: targetId });
+}
+
+export async function fetchSecurityFindings(params?: {
+  scanner_id?: string;
+  severity?: string;
+  status?: string;
+}): Promise<{ findings: SecurityFindingRecord[]; total_count: number }> {
+  const qs = new URLSearchParams();
+  if (params?.scanner_id) qs.set('scanner_id', params.scanner_id);
+  if (params?.severity) qs.set('severity', params.severity);
+  if (params?.status) qs.set('status', params.status);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const response = await request.authenticatedFetch(`/api/company-data/control-center/security/findings${query}`, {
+    cache: 'no-store',
+  });
+  return handleResponse(response, 'Falha ao listar achados de segurança');
+}
+
+export async function updateFindingStatus(findingId: string, status: string, note = '') {
+  return mutateControlCenter(`/security/findings/${encodeURIComponent(findingId)}`, 'PATCH', { status, note });
+}
+
+export async function runAISecurityAssessment(targetModel?: string): Promise<{ assessment: AISecurityAssessment }> {
+  return mutateControlCenter('/ai-security/assessments', 'POST', targetModel ? { target_model: targetModel } : {});
+}
+
+export async function updateComplianceControl(
+  controlId: string,
+  payload: { assessment_status: string; gaps_text: string; remediation_action: string },
+) {
+  return mutateControlCenter(`/compliance/controls/${encodeURIComponent(controlId)}`, 'PATCH', payload);
+}
+
+export async function addComplianceEvidence(
+  controlId: string,
+  payload: { evidence_type: string; title: string; reference: string; notes?: string },
+) {
+  return mutateControlCenter(`/compliance/controls/${encodeURIComponent(controlId)}/evidence`, 'POST', payload);
+}
+
+export async function fetchComplianceMarkdownReport(): Promise<string> {
+  const response = await request.authenticatedFetch('/api/company-data/control-center/compliance/report?format=markdown', {
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new ControlCenterApiError(response.status, 'Falha ao exportar relatório de conformidade.');
+  return response.text();
+}
+
+export async function createSovereigntyRecord(payload: Record<string, string>) {
+  return mutateControlCenter('/sovereignty/records', 'POST', payload);
+}
+
+export async function updateSovereigntyRecord(recordId: string, payload: Record<string, string>) {
+  return mutateControlCenter(`/sovereignty/records/${encodeURIComponent(recordId)}`, 'PATCH', payload);
+}
+
+export async function switchActiveChatModel(model: string) {
+  return mutateControlCenter<{ ok: boolean; configured_chat_model: string }>('/models/active-chat', 'POST', { model });
+}
+
+export async function deleteOllamaModel(model: string) {
+  return mutateControlCenter<{ ok: boolean; deleted: string }>(`/models/${encodeURIComponent(model)}`, 'DELETE');
+}
+
+export async function runRagEvaluation(queries: string[]) {
+  return mutateControlCenter<{
+    collection_name: string;
+    retrieval_distance_threshold: number;
+    ready_documents: number;
+    results: Array<{ query: string; hits_count: number; usable_hits: number; best_distance: number | null; status: string }>;
+  }>('/rag/evaluate', 'POST', { queries });
+}
+
+export async function updatePlatformConfig(payload: { deployment_profile?: string; instance_label?: string }) {
+  return mutateControlCenter('/platform/config', 'PATCH', payload);
+}
+
+export async function fetchSanitizedExport(kind: 'config' | 'diagnostics'): Promise<unknown> {
+  const response = await request.authenticatedFetch(`/api/company-data/control-center/export/${kind}`, {
+    cache: 'no-store',
+  });
+  return handleResponse(response, `Falha ao exportar ${kind}`);
+}
+
+export async function triggerKnowledgeExtraction(documentId: string, domain?: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/knowledge/extraction/${encodeURIComponent(documentId)}`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify(domain ? { domain } : {}),
+    },
+  );
+  return handleResponse(response, 'Falha na extração de conhecimento');
+}
+
+export async function traverseKnowledgeGraph(entityId: string, depth = 2) {
+  const response = await request.authenticatedFetch('/api/company-data/knowledge/graph/traverse', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ entity_id: entityId, depth, limit: 60 }),
+  });
+  return handleResponse<{
+    seed_entity: Record<string, unknown> | null;
+    nodes: Array<{ id: string; entity_type: string; canonical_name: string; domain: string; validation_status: string; hop?: number }>;
+    edges: Array<{ id: string; source_entity_id: string; target_entity_id: string; relationship_type: string; description?: string; source_document_id?: string }>;
+  }>(response, 'Falha ao atravessar o Grafo de Conhecimento');
+}
+
+export async function runGraphRagSearch(query: string, strategy = 'AUTO', domain?: string) {
+  const response = await request.authenticatedFetch('/api/company-data/knowledge/graphrag/search', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, strategy, ...(domain ? { domain } : {}) }),
+  });
+  return handleResponse<{
+    effective_strategy: string;
+    latency_ms: number;
+    total_results: number;
+    results: Array<{ document_name: string; section_reference: string; excerpt: string; score: number; channels: string[] }>;
+    graph_context: { matched_entities: Array<{ canonical_name: string; entity_type: string }>; relationships: Array<{ source_name?: string; relationship_type: string; target_name?: string }> };
+  }>(response, 'Falha na pesquisa GraphRAG');
+}
+
+export async function runImpactAnalysis(entityId?: string, query?: string, depth = 3) {
+  const response = await request.authenticatedFetch('/api/company-data/knowledge/impact/analyze', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...(entityId ? { entity_id: entityId } : {}), ...(query ? { query } : {}), depth }),
+  });
+  return handleResponse<{
+    found: boolean;
+    total_affected?: number;
+    confirmed_impact: Array<{ entity_id: string; canonical_name: string; entity_type: string; hop: number }>;
+    inferred_impact: Array<{ entity_id: string; canonical_name: string; entity_type: string; hop: number }>;
+    disclaimer: string;
+  }>(response, 'Falha na análise de impacto');
+}
+
+export async function updateKnowledgeEntityStatus(entityId: string, validationStatus: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/knowledge/entities/${encodeURIComponent(entityId)}/status`,
+    {
+      method: 'PATCH',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ validation_status: validationStatus }),
+    },
+  );
+  return handleResponse(response, 'Falha ao atualizar estado da entidade');
+}
+
+export async function analyzeDocumentIntelligence(payload: { document_id?: string; text?: string; document_name?: string; review_type?: string }) {
+  const response = await request.authenticatedFetch('/api/company-data/document-intelligence/analyze', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(response, 'Falha na análise Document Intelligence');
+}
+
+export async function decideDocIntelFinding(findingId: string, decision: string, note = '') {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/document-intelligence/findings/${encodeURIComponent(findingId)}/decision`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, note }),
+    },
+  );
+  return handleResponse(response, 'Falha ao registar decisão humana');
+}
+
+export async function compareDocIntelDocuments(leftId: string, rightId: string) {
+  const response = await request.authenticatedFetch('/api/company-data/document-intelligence/compare', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ left_document_id: leftId, right_document_id: rightId }),
+  });
+  return handleResponse<{
+    left: { id: string; name: string };
+    right: { id: string; name: string };
+    differences: Array<{ dimension: string; only_in_left: string[]; only_in_right: string[] }>;
+    shared_references: string[];
+    identical_text: boolean;
+  }>(response, 'Falha na comparação documental');
+}
+
+export async function updateAdaptiveIngestionConfig(payload: {
+  profile?: string;
+  batch_size?: number;
+  max_workers?: number;
+  overlap_tokens?: number;
+  paused?: boolean;
+}) {
+  const response = await request.authenticatedFetch('/api/company-data/adaptive-ingestion/config', {
+    method: 'PATCH',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<{ profile: string; batch_size: number; max_workers: number; paused: boolean }>(
+    response,
+    'Falha ao atualizar configuração Adaptive Ingestion',
+  );
+}
+
+export async function pauseAdaptiveIngestion() {
+  const response = await request.authenticatedFetch('/api/company-data/adaptive-ingestion/pause', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  return handleResponse(response, 'Falha ao pausar ingestão adaptativa');
+}
+
+export async function resumeAdaptiveIngestion() {
+  const response = await request.authenticatedFetch('/api/company-data/adaptive-ingestion/resume', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  return handleResponse(response, 'Falha ao retomar ingestão adaptativa');
+}
+
+export async function runAdaptiveBenchmark() {
+  const response = await request.authenticatedFetch('/api/company-data/adaptive-ingestion/benchmark', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  return handleResponse<import('./types').AdaptiveBenchmarkResult>(
+    response,
+    'Falha ao executar benchmark de ingestão adaptativa',
+  );
+}
+
+export async function fetchManagedUsers(signal?: AbortSignal) {
+  const response = await request.authenticatedFetch('/api/company-data/users', {
+    method: 'GET',
+    cache: 'no-store',
+    signal,
+  });
+  return handleResponse<import('./types').UsersListResponse>(
+    response,
+    'Falha ao listar utilizadores',
+  );
+}
+
+export async function createManagedUser(payload: import('./types').CreateUserPayload) {
+  const response = await request.authenticatedFetch('/api/company-data/users', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<{ user: import('./types').ManagedUser }>(
+    response,
+    'Falha ao criar utilizador',
+  );
+}
+
+export async function updateManagedUserRole(userId: string, role: 'USER' | 'ADMIN') {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/users/${encodeURIComponent(userId)}/role`,
+    {
+      method: 'PATCH',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
+    },
+  );
+  return handleResponse<{ user: import('./types').ManagedUser }>(
+    response,
+    'Falha ao atualizar perfil do utilizador',
+  );
+}
+
+export async function deleteManagedUser(userId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/users/${encodeURIComponent(userId)}`,
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library' },
+    },
+  );
+  return handleResponse<{ ok: boolean; id: string }>(
+    response,
+    'Falha ao remover utilizador',
+  );
+}
+
+export function formatBytes(value?: number | null): string {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—';
+  if (value === 0) return '0 B';
+  if (value < 1024) return `${value} B`;
+  const kb = value / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(1)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+export function formatUptime(seconds?: number | null): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '—';
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
+
+export function formatTimestamp(value?: string | number | null): string {
+  if (value == null || value === '') return '—';
+  const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString('pt-PT');
+}
+
+export function statusInfo(status?: string): {
+  label: string;
+  dotClass: string;
+  badgeClass: string;
+} {
+  switch (status) {
+    case 'healthy':
+    case 'operational':
+    case 'available':
+    case 'active':
+    case 'ready':
+    case 'completed':
+    case 'pass':
+    case 'implemented':
+    case 'verified':
+    case 'resolved':
+      return {
+        label:
+          status === 'implemented'
+            ? 'Implementado'
+            : status === 'verified'
+              ? 'Verificado'
+              : status === 'pass'
+                ? 'Passou'
+                : status === 'completed'
+                  ? 'Concluído'
+                  : status === 'resolved'
+                    ? 'Resolvido'
+                    : status === 'ready'
+                      ? 'Pronto'
+                      : 'Operacional',
+        dotClass: 'bg-green-500',
+        badgeClass: 'border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300',
+      };
+    case 'starting':
+    case 'degraded':
+    case 'queued':
+    case 'running':
+    case 'in_progress':
+    case 'partially_implemented':
+    case 'partially_verified':
+    case 'evidence_insufficient':
+    case 'not_assessed':
+    case 'ready_for_integration':
+    case 'interface_ready':
+    case 'worker_awaiting_binaries':
+    case 'not_configured':
+    case 'not_instrumented':
+    case 'disabled':
+    case 'disabled_by_default':
+    case 'not_installed':
+    case 'scaffolded':
+    case 'unverified':
+      return {
+        label: status.replace(/_/g, ' '),
+        dotClass: 'bg-amber-500',
+        badgeClass: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+      };
+    case 'error':
+    case 'critical':
+    case 'fail':
+    case 'failed':
+    case 'high':
+    case 'not_implemented':
+      return {
+        label: status.replace(/_/g, ' '),
+        dotClass: 'bg-red-500',
+        badgeClass: 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300',
+      };
+    default:
+      return {
+        label: status ? status.replace(/_/g, ' ') : 'Indisponível',
+        dotClass: 'bg-red-500',
+        badgeClass: 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300',
+      };
+  }
+}
+
+const AUDIT_LABELS: Record<string, string> = {
+  graphrag_executed: 'Pesquisa GraphRAG executada',
+  adhoc_document_analyzed: 'Análise documental executada',
+  document_analyzed: 'Auditoria documental concluída',
+  document_uploaded: 'Documento carregado',
+  document_deleted: 'Documento eliminado',
+  document_downloaded: 'Documento transferido',
+  document_draft_generated: 'Minuta documental gerada',
+  document_extracted: 'Extração de conhecimento concluída',
+  knowledge_extracted: 'Extração de conhecimento concluída',
+  entity_status_updated: 'Estado de entidade KG atualizado',
+  adaptive_document_ingested: 'Ingestão adaptativa concluída',
+  adaptive_profile_updated: 'Perfil de ingestão atualizado',
+  adaptive_ingestion_paused: 'Ingestão adaptativa pausada',
+  adaptive_ingestion_resumed: 'Ingestão adaptativa retomada',
+  adaptive_benchmark_executed: 'Benchmark de ingestão executado',
+  rag_evaluation_executed: 'Avaliação RAG executada',
+  rag_question_asked: 'Consulta RAG executada',
+  active_chat_model_updated: 'Modelo de chat ativo atualizado',
+  model_deleted: 'Modelo local removido',
+  platform_config_updated: 'Perfil de hardware atualizado',
+  finding_status_updated: 'Estado de achado atualizado',
+  control_assessed: 'Controlo de conformidade avaliado',
+  evidence_added: 'Evidência de conformidade adicionada',
+  sovereignty_record_created: 'Registo de soberania criado',
+  sovereignty_record_updated: 'Registo de soberania atualizado',
+  ai_security_assessment_executed: 'Avaliação AI Security executada',
+  tenant_access_denied: 'Acesso inter-tenant bloqueado',
+  scan_completed: 'Verificação de segurança concluída',
+  scan_queued: 'Verificação de segurança iniciada',
+};
+
+export function humanizeAuditLabel(raw: string): string {
+  const clean = raw.trim();
+  const key = clean.toLowerCase();
+  if (AUDIT_LABELS[key]) return AUDIT_LABELS[key];
+  if (key.startsWith('scan_completed:')) {
+    return `Verificação concluída (${clean.slice('scan_completed:'.length)})`;
+  }
+  if (key.startsWith('scan_queued:')) {
+    return `Verificação iniciada (${clean.slice('scan_queued:'.length)})`;
+  }
+  if (key.startsWith('correction_decision:')) {
+    const decision = clean.slice('correction_decision:'.length);
+    return `Decisão documental: ${decision}`;
+  }
+  if (key.startsWith('sensor_ingest:')) {
+    return `Telemetria de sensor (${clean.slice('sensor_ingest:'.length)})`;
+  }
+  return raw;
+}
+
+export function shortActor(actor?: string | null): string {
+  if (!actor) return 'sistema';
+  if (/^[a-fA-F0-9]{24}$/.test(actor)) {
+    return `ID …${actor.slice(-6)}`;
+  }
+  return actor;
+}

@@ -1,0 +1,9 @@
+tests
+source-patches
+control-center-dev-harness
+*.patch
+*.map
+node_modules
+.env
+.env.*
+.git

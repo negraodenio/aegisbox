@@ -1,0 +1,44 @@
+# Optional enterprise security sensors for Linux hosts.
+# Disabled by default; never enable Suricata/Zeek/Wazuh full stack on 16 GB Entry Micro-PCs.
+services:
+  wazuh-agent:
+    image: wazuh/wazuh-agent:4.9.2
+    profiles: ["wazuh"]
+    restart: unless-stopped
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      WAZUH_MANAGER: ${WAZUH_MANAGER_HOST:?Configure external WAZUH_MANAGER_HOST}
+    volumes:
+      - /var/log:/host_logs:ro
+
+  suricata:
+    image: jasonish/suricata:7.0
+    profiles: ["suricata"]
+    restart: unless-stopped
+    mem_limit: 2g
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      SURICATA_OPTIONS: "-i ${AEGISBOX_NET_IFACE:-eth0}"
+    volumes:
+      - suricata_logs:/var/log/suricata
+
+  zeek:
+    image: zeek/zeek:6.0
+    profiles: ["zeek"]
+    restart: unless-stopped
+    mem_limit: 2g
+    network_mode: host
+    cap_add:
+      - NET_RAW
+    command: ["zeek", "-i", "${AEGISBOX_NET_IFACE:-eth0}", "LogAscii::use_json=T"]
+    volumes:
+      - zeek_logs:/usr/local/zeek/logs
+
+volumes:
+  suricata_logs:
+  zeek_logs:

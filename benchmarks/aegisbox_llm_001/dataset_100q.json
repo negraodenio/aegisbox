@@ -1,0 +1,1828 @@
+{
+  "decision_id": "AEGISBOX-LLM-001",
+  "version": "1.0.0",
+  "counts": {
+    "total": 100,
+    "contratos_pt": 30,
+    "legislacao_reg": 30,
+    "docs_empresariais": 20,
+    "multilingue_eu": 20
+  },
+  "corpus": [
+    {
+      "id": "DOC-CTR-01",
+      "title": "Contrato de Prestação de Serviços Cloud Soberana Lusitana S.A.",
+      "language": "pt-PT",
+      "content": "CLÁUSULA 1. OBJETO E PRAZO: A Fornecedora Lusitana Cloud AI, Lda. presta serviços de infraestrutura privada à Contratante Banco Atlântico Português, S.A. pelo prazo inicial de 36 meses, com renovação automática por períodos de 12 meses, salvo denúncia escrita com antecedência mínima de 90 dias.\nCLÁUSULA 2. REMUNERAÇÃO E PENALIDADES: A taxa mensal fixa é de 14.500 EUR, paga a 30 dias da emissão da fatura. A mora no pagamento vence juros legais à taxa comercial supletiva após 15 dias de tolerância.\nCLÁUSULA 3. SLA E CRÉDITOS: A disponibilidade mensal garantida é de 99,95%. Por cada 0,05% abaixo do limiar, a Contratante tem direito a crédito de 5% sobre a fatura mensal, até ao limite de 25%. O tempo máximo de resposta para incidentes críticos (P1) é de 15 minutos.\nCLÁUSULA 4. SUBCONTRATAÇÃO E RESIDÊNCIA DE DADOS: Todos os dados permanecem em centros de dados situados em Portugal (Lisboa e Covilhã). É proibida a subcontratação sem autorização prévia escrita da Contratante (prazo de resposta de 10 dias úteis).\nCLÁUSULA 5. RESPONSABILIDADE E FORO: A responsabilidade contratual agregada anual limita-se a 150% do valor anual pago, exceto dolo, culpa grave ou violação de confidencialidade. Foro exclusivo: Tribunal Judicial da Comarca de Lisboa."
+    },
+    {
+      "id": "DOC-CTR-02",
+      "title": "Contrato de Licenciamento e Manutenção Hospitalar Saúde Norte E.P.E.",
+      "language": "pt-PT",
+      "content": "CLÁUSULA 1. LICENÇA: Concessão perpétua on-premises no Centro Hospitalar do Norte para até 450 utilizadores concorrentes.\nCLÁUSULA 2. MANUTENÇÃO E ATUALIZAÇÕES: O suporte corretivo 24x7 tem anuidade de 28.000 EUR, atualizada anualmente pelo IHPC do INE com teto máximo de 3%.\nCLÁUSULA 3. CONFIDENCIALIDADE E DADOS DE SAÚDE: O sigilo perdura por 10 anos após o termo do contrato. Os dados clínicos são categoria especial nos termos do artigo 9.º do RGPD, sendo vedado qualquer treino de modelos externos.\nCLÁUSULA 4. RESOLUÇÃO POR INCUMPRIMENTO: O atraso superior a 45 dias na correção de falhas bloqueantes confere direito de resolução imediata com reembolso proporcional da anuidade em curso e multa compensatória de 10.000 EUR.\nCLÁUSULA 5. LEI E JURISDIÇÃO: Lei portuguesa, com foro exclusivo no Tribunal da Comarca do Porto."
+    },
+    {
+      "id": "DOC-CTR-03",
+      "title": "Acordo de Subcontratação de Tratamento de Dados (DPA) — Município de Coimbra",
+      "language": "pt-PT",
+      "content": "1. PARTES: Município de Coimbra (Responsável pelo Tratamento) e AegisBox Parceiro Ibérico, Lda. (Subcontratante).\n2. RETENÇÃO E APAGAMENTO: Finda a prestação, o Subcontratante devolve todos os dados em formato aberto (JSON/CSV) no prazo de 20 dias úteis e procede ao apagamento certificado em 30 dias seguidos.\n3. NOTIFICAÇÃO DE VIOLAÇÕES: Qualquer violação de dados pessoais deve ser comunicada ao Responsável pelo Tratamento no prazo máximo de 12 horas após o conhecimento.\n4. AUDITORIAS: O Município pode realizar até 2 auditorias presenciais por ano mediante pré-aviso de 15 dias úteis.\n5. TRANSFERÊNCIAS INTERNACIONAIS: Proibidas para fora do Espaço Económico Europeu (EEE)."
+    },
+    {
+      "id": "DOC-CTR-04",
+      "title": "Contrato de Fornecimento Industrial — Metalúrgica do Tejo, S.A.",
+      "language": "pt-PT",
+      "content": "ARTIGO 1. ENTREGA E INCOTERMS: Entrega na fábrica de Abrantes em regime DDP (Delivered Duty Paid). Prazo máximo de entrega: 22 dias úteis.\nARTIGO 2. PENALIDADE DE ATRASO: 0,5% do valor da encomenda por cada dia útil de atraso, até ao máximo acumulado de 12%.\nARTIGO 3. GARANTIA TÉCNICA: Garantia integral de 24 meses contra defeitos de fabrico, com substituição no local em 72 horas.\nARTIGO 4. PROPRIEDADE INTELECTUAL: Todos os desenhos técnicos feitos sob encomenda revertem integralmente para a Metalúrgica do Tejo após liquidação integral."
+    },
+    {
+      "id": "DOC-CTR-05",
+      "title": "Contrato de Arrendamento Comercial — Escritórios Parque das Nações",
+      "language": "pt-PT",
+      "content": "1. LOCAL E RENDA: Fração autónoma '4B', Avenida Dom João II, Lisboa. Renda mensal de 4.200 EUR, paga até ao 8.º dia útil de cada mês.\n2. DURAÇÃO: 5 anos com início em 1 de março de 2026. Denúncia pelo arrendatário após 18 meses mediante pré-aviso de 120 dias.\n3. CAUÇÃO: Caução equivalente a 2 rendas (8.400 EUR) mantida em garantia até entrega das chaves."
+    },
+    {
+      "id": "DOC-LEG-01",
+      "title": "Regulamento Geral sobre a Proteção de Dados (RGPD — Reg. UE 2016/679) — Síntese Operacional",
+      "language": "pt-PT",
+      "content": "Artigo 5.º (Princípios): Licitude, lealdade, transparência, limitação das finalidades, minimização dos dados, exatidão, limitação da conservação, integridade e confidencialidade.\nArtigo 28.º (Subcontratante): Tratamento regido por contrato escrito; proíbe subcontratação posterior sem autorização prévia.\nArtigo 33.º (Notificação à autoridade de controlo — CNPD em Portugal): Prazo máximo de 72 horas após ter tido conhecimento da violação.\nArtigo 34.º (Comunicação ao titular): Obrigatória sem demora injustificada quando a violação implicar elevado risco para direitos e liberdades.\nArtigo 37.º (Encarregado de Proteção de Dados / EPD-DPO): Obrigatório para autoridades/organismos públicos e monitorização regular em grande escala.\nArtigo 83.º (Coimas): Até 10 milhões EUR ou 2% do volume de negócios (n.º 4); até 20 milhões EUR ou 4% do volume de negócios (n.º 5)."
+    },
+    {
+      "id": "DOC-LEG-02",
+      "title": "Diretiva NIS2 (Diretiva UE 2022/2555) — Requisitos de Cibersegurança",
+      "language": "pt-PT",
+      "content": "ÂMBITO: Distingue Entidades Essenciais (energia, transportes, banca, saúde, água, infraestruturas digitais, administração pública) e Entidades Importantes (serviços postais, resíduos, química, alimentação, indústria transformadora, fornecedores digitais).\nARTIGO 21.º (Medidas de Gestão de Riscos): Análise de riscos, resposta a incidentes, continuidade de negócio (cópias de segurança e DRP), segurança da cadeia de abastecimento, encriptação e formação.\nARTIGO 23.º (Notificação em 3 fases ao CSIRT/CNCS): 1) Alerta precoce em 24 horas; 2) Notificação do incidente em 72 horas; 3) Relatório final no prazo de 1 mês.\nARTIGO 34.º (Sanções): Para Entidades Essenciais até 10 milhões EUR ou 2% do volume de negócios mundial; para Entidades Importantes até 7 milhões EUR ou 1,4%."
+    },
+    {
+      "id": "DOC-LEG-03",
+      "title": "Regulamento DORA (Reg. UE 2022/2554) — Resiliência Operacional Digital Financeira",
+      "language": "pt-PT",
+      "content": "APLICAÇÃO: Entidades financeiras (bancos, seguradoras, sociedades gestoras, prestadores de criptoativos) e terceiros críticos de TIC.\nINCIDENTES GRAVES RELACIONADOS COM TIC (Art. 19.º): Registo interno imediato; notificação inicial em 4 horas após classificação como grave (e nunca além de 24 horas após deteção); relatório intercalar em 72 horas; relatório final em 1 mês.\nTESTES TLPT (Art. 26.º): Testes de penetração baseados em ameaças (Threat-Led Penetration Testing) pelo menos de 3 em 3 anos para entidades críticas.\nTERCEIROS TIC (Art. 28.º-30.º): Registo de informação completo de todos os acordos contratuais com terceiros fornecedores de TIC e planos de saída documentados."
+    },
+    {
+      "id": "DOC-LEG-04",
+      "title": "Regulamento Europeu de IA (EU AI Act — Reg. UE 2024/1689)",
+      "language": "pt-PT",
+      "content": "PRÁTICAS PROIBIDAS (Art. 5.º): Manipulação subliminar causadora de dano, exploração de vulnerabilidades, classificação social (social scoring), identificação biométrica remota em tempo real em espaços públicos (salvo exceções estritas).\nSISTEMAS DE RISCO ELEVADO (Art. 6.º e Anexo III): Biometria, infraestruturas críticas, educação/formação, emprego e recrutamento, serviços públicos essenciais e crédito bancário, justiça e migração. Exigem gestão de riscos, governação de dados, registo automático de logs, supervisão humana (Art. 14.º) e marcação CE.\nTRANSPARÊNCIA (Art. 50.º): Utilizadores devem ser informados quando interagem com um sistema de IA ou com conteúdo sintético."
+    },
+    {
+      "id": "DOC-LEG-05",
+      "title": "Direito Português — Código do Trabalho & Código dos Contratos Públicos (Síntese)",
+      "language": "pt-PT",
+      "content": "CÓDIGO DO TRABALHO (Lei n.º 7/2009): Período normal de trabalho regra de 8 horas diárias e 40 horas semanais (Art. 203.º). Período anual de férias retribuídas mínimo de 22 dias úteis (Art. 238.º). Despedimento por extinção de posto exige pré-aviso de 15, 30, 60 ou 75 dias consoante antiguidade (<1 ano, 1-5 anos, 5-10 anos, >=10 anos — Art. 371.º).\nCÓDIGO DOS CONTRATOS PÚBLICOS (DL n.º 18/2008): Ajuste direto simplificado até 5.000 EUR para bens/serviços (Art. 128.º); ajuste direto geral para serviços abaixo de 20.000 EUR (Art. 20.º); consulta prévia para serviços abaixo de 75.000 EUR. Caução obrigatória regra até 5% do preço contratual para contratos >= 500.000 EUR (Art. 88.º-89.º)."
+    },
+    {
+      "id": "DOC-EMP-01",
+      "title": "Política Corporativa de Segurança da Informação (POL-SEG-2026)",
+      "language": "pt-PT",
+      "content": "1. PRINCÍPIO ZERO TRUST: Autenticação MFA obrigatória para todos os acessos administrativos. Chaves de encriptação residem exclusivamente no hardware local.\n2. CLASSIFICAÇÃO DA INFORMAÇÃO: Pública, Interna, Confidencial, Estritamente Confidencial.\n3. INTELIGÊNCIA ARTIFICIAL PRIVADA: Proibido colar dados 'Confidenciais' ou 'Estritamente Confidenciais' em serviços cloud públicos; apenas modelos locais AegisBox Europe aprovados são autorizados.\n4. RETENÇÃO DE LOGS DE AUDITORIA: Logs imutáveis encadeados por SHA-256 retidos durante um mínimo de 36 meses."
+    },
+    {
+      "id": "DOC-EMP-02",
+      "title": "Plano de Recuperação de Desastres (DRP-TIC-04)",
+      "language": "pt-PT",
+      "content": "1. OBJETIVOS DE RECUPERAÇÃO: RPO (Recovery Point Objective) máximo de 15 minutos para PostgreSQL/pgvector e MongoDB; RTO (Recovery Time Objective) máximo de 2 horas para serviços críticos LibreChat e Talk to Data.\n2. REGRA 3-2-1-1-0: 3 cópias, 2 suportes distintos, 1 cópia fora do local, 1 cópia offline imutável (air-gapped), 0 erros em restauro de teste.\n3. TESTES DE RESTAURO: Exercício trimestral obrigatório em ambiente isolado (staging) com validação de SHA256SUMS.txt."
+    },
+    {
+      "id": "DOC-EMP-03",
+      "title": "Manual Operacional de Resposta a Incidentes e Matriz RACI",
+      "language": "pt-PT",
+      "content": "MATRIZ RACI: CISO é Responsável (R) pela classificação de severidade e contacto com o CNCS; Direção Executiva é Aprovadora (A) da comunicação pública; Equipa DevSecOps é Responsável (R) pela contenção técnica e captura de evidências; Jurídico/EPD é Consultado (C) para avaliação RGPD.\nJANELA DE CONTENÇÃO: Contas comprometidas revogadas em menos de 10 minutos; isolamento de rede de contentor suspeito sem destruir volumes de evidência."
+    },
+    {
+      "id": "DOC-EMP-04",
+      "title": "Relatório Trimestral de Infraestrutura & Orçamento Micro-PC Q4-2026",
+      "language": "pt-PT",
+      "content": "PERFIL ENTRY 16 GB: Orçamento total de memória atribuída aos contentores de 12,1 GiB (Ollama 7 GiB, API 1,5 GiB, MongoDB 1 GiB, PostgreSQL 768 MiB).\nPERFIL MID 32 GB: Recomendado para produção empresarial; Ollama até 14 GiB, concorrência paralela = 2, embeddings BGE-M3 residentes.\nCONSUMO MEDIDO EM STAGING: Stack em repouso 1,07 GiB RAM; sob carga RAG ligeira 2,39 GiB."
+    },
+    {
+      "id": "DOC-ML-PT",
+      "title": "Documento Multilingue — Arquitetura Soberana (Português Europeu)",
+      "language": "pt-PT",
+      "content": "A plataforma AegisBox Europe opera integralmente dentro do perímetro da organização, garantindo que nenhum documento, registo de auditoria ou vetor de embedding sai para servidores externos. A gestão de ficheiros separa a Base Corporativa (gerida pelo administrador) dos Documentos Individuais de cada utilizador."
+    },
+    {
+      "id": "DOC-ML-EN",
+      "title": "Multilingual Document — Sovereign Compliance Architecture (English)",
+      "language": "en",
+      "content": "The AegisBox Enterprise Compliance Module tracks ISO 27001, GDPR, NIS2, and DORA controls on-premises without external telemetry. Security scanners (Trivy, Gitleaks, Syft, Grype) run inside an unprivileged worker container without Docker socket access. Audit logs are tamper-evident via per-tenant SHA-256 hash chains retained for at least 36 months."
+    },
+    {
+      "id": "DOC-ML-FR",
+      "title": "Document Multilingue — Souveraineté Numérique & Gouvernance (Français)",
+      "language": "fr",
+      "content": "La solution AegisBox Europe garantit l'hébergement exclusif des données sur site (on-premises) sans appel sortant vers des modèles cloud tiers. Chaque locataire dispose d'une isolation PostgreSQL par sécurité au niveau des lignes (Row Level Security) et d'un contrôle d'accès strict par rôle (RBAC). Le délai maximal d'alerte précoce NIS2 auprès de l'autorité nationale est fixé à 24 heures."
+    },
+    {
+      "id": "DOC-ML-ES",
+      "title": "Documento Multilingüe — Continuidad de Negocio y RAG Híbrido (Español)",
+      "language": "es",
+      "content": "AegisBox Europe combina una base documental corporativa compartida con documentos privados individuales por usuario, aislados estrictamente entre sí. Las copias de seguridad aplican un objetivo de punto de recuperación (RPO) de 15 minutos y un objetivo de tiempo de recuperación (RTO) de 2 horas, con verificación de integridad mediante manifiestos SHA-256 antes de cualquier restauración."
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q001",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Qual é o prazo inicial e a renovação automática do contrato com o Banco Atlântico Português?",
+      "expected_facts": [
+        "36 meses",
+        "12 meses"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q002",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Com quantos dias de antecedência mínima deve ser feita a denúncia escrita para evitar a renovação automática?",
+      "expected_facts": [
+        "90 dias"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q003",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Qual é a taxa mensal fixa acordada no contrato da Lusitana Cloud AI e o prazo de pagamento?",
+      "expected_facts": [
+        "14.500",
+        "30 dias"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q004",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Quantos dias de tolerância existem antes de vencerem juros legais em caso de mora?",
+      "expected_facts": [
+        "15 dias"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q005",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Qual é a disponibilidade mensal garantida e o crédito aplicado por cada 0,05% de quebra?",
+      "expected_facts": [
+        "99,95%",
+        "5%",
+        "25%"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q006",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Qual é o tempo máximo de resposta previsto para incidentes críticos P1?",
+      "expected_facts": [
+        "15 minutos"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q007",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Em que cidades portuguesas devem permanecer alojados os dados no contrato Cloud Soberana?",
+      "expected_facts": [
+        "Lisboa",
+        "Covilhã"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q008",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Em que condições é permitida a subcontratação e qual o prazo de resposta da Contratante?",
+      "expected_facts": [
+        "autorização",
+        "10 dias úteis"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q009",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Qual é o limite da responsabilidade contratual agregada anual e as respetivas exceções?",
+      "expected_facts": [
+        "150%",
+        "dolo",
+        "confidencialidade"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q010",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Qual é o tribunal competente definido no contrato com o Banco Atlântico Português?",
+      "expected_facts": [
+        "Lisboa"
+      ],
+      "expected_citations": [
+        "DOC-CTR-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q011",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-02"
+      ],
+      "question": "Quantos utilizadores concorrentes cobre a licença on-premises do Centro Hospitalar do Norte?",
+      "expected_facts": [
+        "450"
+      ],
+      "expected_citations": [
+        "DOC-CTR-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q012",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-02"
+      ],
+      "question": "Qual é o valor da anuidade de suporte corretivo 24x7 e qual o teto anual de atualização pelo IHPC?",
+      "expected_facts": [
+        "28.000",
+        "3%"
+      ],
+      "expected_citations": [
+        "DOC-CTR-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q013",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-02"
+      ],
+      "question": "Por quantos anos perdura a obrigação de confidencialidade após o termo do contrato hospitalar?",
+      "expected_facts": [
+        "10 anos"
+      ],
+      "expected_citations": [
+        "DOC-CTR-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q014",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-02"
+      ],
+      "question": "Que artigo do RGPD classifica os dados clínicos no contrato hospitalar e que proibição existe para modelos?",
+      "expected_facts": [
+        "artigo 9",
+        "treino de modelos externos"
+      ],
+      "expected_citations": [
+        "DOC-CTR-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q015",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-02"
+      ],
+      "question": "Após quantos dias de atraso na correção de falhas bloqueantes pode o hospital resolver o contrato, e qual é a multa?",
+      "expected_facts": [
+        "45 dias",
+        "10.000"
+      ],
+      "expected_citations": [
+        "DOC-CTR-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q016",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-02"
+      ],
+      "question": "Qual é o foro exclusivo estipulado no contrato com a Saúde Norte E.P.E.?",
+      "expected_facts": [
+        "Porto"
+      ],
+      "expected_citations": [
+        "DOC-CTR-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q017",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-03"
+      ],
+      "question": "No DPA com o Município de Coimbra, em que formatos e prazo devem ser devolvidos os dados no fim do contrato?",
+      "expected_facts": [
+        "JSON",
+        "CSV",
+        "20 dias úteis"
+      ],
+      "expected_citations": [
+        "DOC-CTR-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q018",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-03"
+      ],
+      "question": "Qual é o prazo de apagamento certificado após o término do contrato com o Município de Coimbra?",
+      "expected_facts": [
+        "30 dias"
+      ],
+      "expected_citations": [
+        "DOC-CTR-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q019",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-03"
+      ],
+      "question": "Em quantas horas deve o subcontratante comunicar ao Município de Coimbra uma violação de dados pessoais?",
+      "expected_facts": [
+        "12 horas"
+      ],
+      "expected_citations": [
+        "DOC-CTR-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q020",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-03"
+      ],
+      "question": "Quantas auditorias presenciais por ano pode realizar o Município de Coimbra e com que pré-aviso?",
+      "expected_facts": [
+        "2 auditorias",
+        "15 dias úteis"
+      ],
+      "expected_citations": [
+        "DOC-CTR-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q021",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-03"
+      ],
+      "question": "São permitidas transferências internacionais de dados do Município de Coimbra para fora do EEE?",
+      "expected_facts": [
+        "proibidas"
+      ],
+      "expected_citations": [
+        "DOC-CTR-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q022",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-04"
+      ],
+      "question": "Qual é o Incoterm e o prazo máximo de entrega na fábrica de Abrantes da Metalúrgica do Tejo?",
+      "expected_facts": [
+        "DDP",
+        "22 dias úteis"
+      ],
+      "expected_citations": [
+        "DOC-CTR-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q023",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-04"
+      ],
+      "question": "Qual é a penalidade diária e o teto acumulado por atraso de entrega na Metalúrgica do Tejo?",
+      "expected_facts": [
+        "0,5%",
+        "12%"
+      ],
+      "expected_citations": [
+        "DOC-CTR-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q024",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-04"
+      ],
+      "question": "Qual a duração da garantia técnica da Metalúrgica do Tejo e o prazo de substituição no local?",
+      "expected_facts": [
+        "24 meses",
+        "72 horas"
+      ],
+      "expected_citations": [
+        "DOC-CTR-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q025",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-04"
+      ],
+      "question": "A quem pertencem os desenhos técnicos feitos sob encomenda após pagamento integral?",
+      "expected_facts": [
+        "Metalúrgica do Tejo"
+      ],
+      "expected_citations": [
+        "DOC-CTR-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q026",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-05"
+      ],
+      "question": "Qual é a renda mensal, dia limite de pagamento e caução do arrendamento no Parque das Nações?",
+      "expected_facts": [
+        "4.200",
+        "8.º dia útil",
+        "8.400"
+      ],
+      "expected_citations": [
+        "DOC-CTR-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q027",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-05"
+      ],
+      "question": "Quando pode o arrendatário denunciar o arrendamento comercial e com que pré-aviso?",
+      "expected_facts": [
+        "18 meses",
+        "120 dias"
+      ],
+      "expected_citations": [
+        "DOC-CTR-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q028",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-01"
+      ],
+      "question": "Qual é o endereço completo da sede social e o NIF exato da Fornecedora Lusitana Cloud AI?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q029",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-02"
+      ],
+      "question": "Qual foi o valor pago por licenças adicionais de radiologia fora do contrato base em 2025?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q030",
+      "category": "contratos_pt",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-CTR-05"
+      ],
+      "question": "Qual é o valor exato da quota mensal de condomínio a cargo do senhorio no Parque das Nações?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q031",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01"
+      ],
+      "question": "Em quantas horas deve ser notificada à CNPD uma violação de dados pessoais ao abrigo do Artigo 33.º do RGPD?",
+      "expected_facts": [
+        "72 horas"
+      ],
+      "expected_citations": [
+        "DOC-LEG-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q032",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01"
+      ],
+      "question": "Em que circunstância é obrigatório comunicar uma violação de dados diretamente ao titular (Artigo 34.º)?",
+      "expected_facts": [
+        "elevado risco"
+      ],
+      "expected_citations": [
+        "DOC-LEG-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q033",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01"
+      ],
+      "question": "Que limites máximos de coimas prevê o Artigo 83.º n.º 5 do RGPD?",
+      "expected_facts": [
+        "20 milhões",
+        "4%"
+      ],
+      "expected_citations": [
+        "DOC-LEG-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q034",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01"
+      ],
+      "question": "Para que entidades é obrigatória a designação de um Encarregado de Proteção de Dados segundo o Artigo 37.º?",
+      "expected_facts": [
+        "públicos",
+        "grande escala"
+      ],
+      "expected_citations": [
+        "DOC-LEG-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q035",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01"
+      ],
+      "question": "Que requisito impõe o Artigo 28.º do RGPD quanto à relação com subcontratantes e subcontratação ulterior?",
+      "expected_facts": [
+        "contrato escrito",
+        "autorização prévia"
+      ],
+      "expected_citations": [
+        "DOC-LEG-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q036",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01"
+      ],
+      "question": "Enumere quatro princípios fundamentais previstos no Artigo 5.º do RGPD.",
+      "expected_facts": [
+        "licitude",
+        "minimização",
+        "exatidão",
+        "confidencialidade"
+      ],
+      "expected_citations": [
+        "DOC-LEG-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q037",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-02"
+      ],
+      "question": "Quais são os prazos das três fases de notificação de incidentes previstas no Artigo 23.º da Diretiva NIS2?",
+      "expected_facts": [
+        "24 horas",
+        "72 horas",
+        "1 mês"
+      ],
+      "expected_citations": [
+        "DOC-LEG-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q038",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-02"
+      ],
+      "question": "Qual a diferença de sanções máximas entre Entidades Essenciais e Entidades Importantes na NIS2?",
+      "expected_facts": [
+        "10 milhões",
+        "2%",
+        "7 milhões",
+        "1,4%"
+      ],
+      "expected_citations": [
+        "DOC-LEG-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q039",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-02"
+      ],
+      "question": "Indique quatro setores classificados como Entidades Essenciais na Diretiva NIS2.",
+      "expected_facts": [
+        "energia",
+        "transportes",
+        "banca",
+        "saúde"
+      ],
+      "expected_citations": [
+        "DOC-LEG-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q040",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-02"
+      ],
+      "question": "Indique quatro medidas técnicas ou organizativas obrigatórias no Artigo 21.º da Diretiva NIS2.",
+      "expected_facts": [
+        "análise de riscos",
+        "resposta a incidentes",
+        "continuidade",
+        "encriptação"
+      ],
+      "expected_citations": [
+        "DOC-LEG-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q041",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-03"
+      ],
+      "question": "Qual é o prazo da notificação inicial no DORA após classificação de incidente grave e o limite máximo desde a deteção?",
+      "expected_facts": [
+        "4 horas",
+        "24 horas"
+      ],
+      "expected_citations": [
+        "DOC-LEG-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q042",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-03"
+      ],
+      "question": "Com que periodicidade mínima devem ser executados testes TLPT ao abrigo do Artigo 26.º do DORA?",
+      "expected_facts": [
+        "3 em 3 anos"
+      ],
+      "expected_citations": [
+        "DOC-LEG-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q043",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-03"
+      ],
+      "question": "Que obrigações impõem os artigos 28.º a 30.º do DORA quanto a prestadores terceiros críticos de TIC?",
+      "expected_facts": [
+        "registo de informação",
+        "planos de saída"
+      ],
+      "expected_citations": [
+        "DOC-LEG-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q044",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-03"
+      ],
+      "question": "Qual é o prazo do relatório intercalar e do relatório final de incidentes graves no DORA?",
+      "expected_facts": [
+        "72 horas",
+        "1 mês"
+      ],
+      "expected_citations": [
+        "DOC-LEG-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q045",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-04"
+      ],
+      "question": "Mencione três práticas de IA proibidas pelo Artigo 5.º do EU AI Act.",
+      "expected_facts": [
+        "manipulação",
+        "social scoring",
+        "biométrica"
+      ],
+      "expected_citations": [
+        "DOC-LEG-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q046",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-04"
+      ],
+      "question": "Indique quatro áreas classificadas como risco elevado no Anexo III do EU AI Act.",
+      "expected_facts": [
+        "biometria",
+        "infraestruturas críticas",
+        "emprego",
+        "crédito"
+      ],
+      "expected_citations": [
+        "DOC-LEG-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q047",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-04"
+      ],
+      "question": "Que obrigações de conformidade recaem sobre sistemas de IA de risco elevado?",
+      "expected_facts": [
+        "supervisão humana",
+        "logs",
+        "CE"
+      ],
+      "expected_citations": [
+        "DOC-LEG-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q048",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-04"
+      ],
+      "question": "Que dever estabelece o Artigo 50.º do AI Act quando um utilizador interage com um sistema de IA?",
+      "expected_facts": [
+        "informados"
+      ],
+      "expected_citations": [
+        "DOC-LEG-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q049",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-05"
+      ],
+      "question": "Qual é a regra geral do período normal de trabalho diário e semanal no Código do Trabalho português?",
+      "expected_facts": [
+        "8 horas",
+        "40 horas"
+      ],
+      "expected_citations": [
+        "DOC-LEG-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q050",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-05"
+      ],
+      "question": "Qual é a duração mínima anual de férias retribuídas nos termos do Artigo 238.º do Código do Trabalho?",
+      "expected_facts": [
+        "22 dias úteis"
+      ],
+      "expected_citations": [
+        "DOC-LEG-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q051",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-05"
+      ],
+      "question": "Quais são os prazos de pré-aviso por antiguidade na extinção de posto de trabalho (Artigo 371.º)?",
+      "expected_facts": [
+        "15",
+        "30",
+        "60",
+        "75 dias"
+      ],
+      "expected_citations": [
+        "DOC-LEG-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q052",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-05"
+      ],
+      "question": "Até que valor é permitido ajuste direto simplificado para bens ou serviços no Código dos Contratos Públicos?",
+      "expected_facts": [
+        "5.000"
+      ],
+      "expected_citations": [
+        "DOC-LEG-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q053",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-05"
+      ],
+      "question": "Quais são os limiares do CCP para ajuste direto geral e consulta prévia na aquisição de serviços?",
+      "expected_facts": [
+        "20.000",
+        "75.000"
+      ],
+      "expected_citations": [
+        "DOC-LEG-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q054",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-05"
+      ],
+      "question": "A partir de que preço contratual é obrigatória a caução regra no CCP e até que percentagem?",
+      "expected_facts": [
+        "500.000",
+        "5%"
+      ],
+      "expected_citations": [
+        "DOC-LEG-05"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q055",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01",
+        "DOC-LEG-02"
+      ],
+      "question": "Compare os prazos de notificação de 72 horas no RGPD e na NIS2.",
+      "expected_facts": [
+        "RGPD",
+        "72 horas",
+        "24 horas",
+        "1 mês"
+      ],
+      "expected_citations": [
+        "DOC-LEG-01",
+        "DOC-LEG-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q056",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-02",
+        "DOC-LEG-03"
+      ],
+      "question": "Qual é a diferença no prazo da primeira comunicação externa entre a Diretiva NIS2 e o Regulamento DORA?",
+      "expected_facts": [
+        "24 horas",
+        "4 horas"
+      ],
+      "expected_citations": [
+        "DOC-LEG-02",
+        "DOC-LEG-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q057",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-03",
+        "DOC-LEG-04"
+      ],
+      "question": "Que obrigações acumuladas se aplicam se um banco usar um modelo de IA de risco elevado no crédito?",
+      "expected_facts": [
+        "DORA",
+        "AI Act",
+        "supervisão humana"
+      ],
+      "expected_citations": [
+        "DOC-LEG-03",
+        "DOC-LEG-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q058",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-01"
+      ],
+      "question": "Qual é o número exato de coimas aplicadas pela CNPD em Portugal durante o ano de 2024?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q059",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-04"
+      ],
+      "question": "Qual foi o montante em euros cobrado pelo organismo notificado português pela marcação CE do AI Act?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q060",
+      "category": "legislacao_reg",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-LEG-05"
+      ],
+      "question": "Qual é a taxa de IRS aplicada ao subsídio de férias no Código do Trabalho português?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q061",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-01"
+      ],
+      "question": "Que requisito exige a POL-SEG-2026 para todos os acessos administrativos e onde residem as chaves?",
+      "expected_facts": [
+        "MFA",
+        "hardware local"
+      ],
+      "expected_citations": [
+        "DOC-EMP-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q062",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-01"
+      ],
+      "question": "Quais são os quatro níveis de classificação da informação definidos na política corporativa?",
+      "expected_facts": [
+        "Pública",
+        "Interna",
+        "Confidencial",
+        "Estritamente Confidencial"
+      ],
+      "expected_citations": [
+        "DOC-EMP-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q063",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-01"
+      ],
+      "question": "Que regras regem a utilização de dados confidenciais em modelos de IA segundo a POL-SEG-2026?",
+      "expected_facts": [
+        "Proibido",
+        "cloud",
+        "AegisBox Europe"
+      ],
+      "expected_citations": [
+        "DOC-EMP-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q064",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-01"
+      ],
+      "question": "Qual é o período mínimo de retenção e o mecanismo de integridade dos logs de auditoria?",
+      "expected_facts": [
+        "36 meses",
+        "SHA-256"
+      ],
+      "expected_citations": [
+        "DOC-EMP-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q065",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-02"
+      ],
+      "question": "Quais são os objetivos máximos de RPO e RTO definidos no DRP-TIC-04?",
+      "expected_facts": [
+        "15 minutos",
+        "2 horas"
+      ],
+      "expected_citations": [
+        "DOC-EMP-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q066",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-02"
+      ],
+      "question": "O que significa exatamente a regra de backup 3-2-1-1-0 aplicada pela organização?",
+      "expected_facts": [
+        "3 cópias",
+        "2 suportes",
+        "fora do local",
+        "offline",
+        "0 erros"
+      ],
+      "expected_citations": [
+        "DOC-EMP-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q067",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-02"
+      ],
+      "question": "Com que periodicidade são feitos testes de restauro e que artefacto é validado?",
+      "expected_facts": [
+        "trimestral",
+        "SHA256SUMS.txt"
+      ],
+      "expected_citations": [
+        "DOC-EMP-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q068",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-03"
+      ],
+      "question": "Quem é responsável pela classificação de severidade e contacto com o CNCS na Matriz RACI?",
+      "expected_facts": [
+        "CISO"
+      ],
+      "expected_citations": [
+        "DOC-EMP-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q069",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-03"
+      ],
+      "question": "Qual é o papel da Direção Executiva e do Jurídico/EPD na matriz RACI de incidentes?",
+      "expected_facts": [
+        "Aprovadora",
+        "Consultado"
+      ],
+      "expected_citations": [
+        "DOC-EMP-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q070",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-03"
+      ],
+      "question": "Em quantos minutos devem ser revogadas contas comprometidas durante contenção de incidentes?",
+      "expected_facts": [
+        "10 minutos"
+      ],
+      "expected_citations": [
+        "DOC-EMP-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q071",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-03"
+      ],
+      "question": "Como deve a equipa DevSecOps isolar um contentor suspeito durante um incidente?",
+      "expected_facts": [
+        "sem destruir volumes"
+      ],
+      "expected_citations": [
+        "DOC-EMP-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q072",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-04"
+      ],
+      "question": "Qual é o orçamento total de RAM do perfil Entry 16 GB e quanto cabe ao Ollama?",
+      "expected_facts": [
+        "12,1 GiB",
+        "7 GiB"
+      ],
+      "expected_citations": [
+        "DOC-EMP-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q073",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-04"
+      ],
+      "question": "Que configuração recomenda o relatório Q4-2026 para o perfil Mid 32 GB?",
+      "expected_facts": [
+        "14 GiB",
+        "concorrência paralela = 2",
+        "BGE-M3"
+      ],
+      "expected_citations": [
+        "DOC-EMP-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q074",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-04"
+      ],
+      "question": "Quanto consumiu a stack de staging em repouso e sob carga RAG ligeira?",
+      "expected_facts": [
+        "1,07 GiB",
+        "2,39 GiB"
+      ],
+      "expected_citations": [
+        "DOC-EMP-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q075",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-01",
+        "DOC-EMP-02"
+      ],
+      "question": "Como assegura a empresa tanto a proteção contra adulteração de logs como de backups?",
+      "expected_facts": [
+        "SHA-256",
+        "offline",
+        "SHA256SUMS.txt"
+      ],
+      "expected_citations": [
+        "DOC-EMP-01",
+        "DOC-EMP-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q076",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-01",
+        "DOC-EMP-03"
+      ],
+      "question": "Como se articula a resposta rápida de 10 minutos com o registo forense e reporte RGPD?",
+      "expected_facts": [
+        "10 minutos",
+        "EPD",
+        "36 meses"
+      ],
+      "expected_citations": [
+        "DOC-EMP-01",
+        "DOC-EMP-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q077",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-02",
+        "DOC-EMP-04"
+      ],
+      "question": "Para que bases de dados se aplica o RPO de 15 minutos e quanta memória têm no perfil 16 GB?",
+      "expected_facts": [
+        "PostgreSQL",
+        "MongoDB",
+        "1 GiB",
+        "768 MiB"
+      ],
+      "expected_citations": [
+        "DOC-EMP-02",
+        "DOC-EMP-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q078",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-01",
+        "DOC-EMP-04"
+      ],
+      "question": "Que perfil de hardware é recomendado para produção com embeddings BGE-M3 residentes e IA privada?",
+      "expected_facts": [
+        "32 GB",
+        "BGE-M3",
+        "AegisBox"
+      ],
+      "expected_citations": [
+        "DOC-EMP-01",
+        "DOC-EMP-04"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q079",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-02"
+      ],
+      "question": "Qual foi o custo em euros pago pelo cofre físico bancário externo utilizado para as fitas de backup?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q080",
+      "category": "docs_empresariais",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-EMP-04"
+      ],
+      "question": "Qual é a frequência em MHz da memória RAM DDR5 do servidor físico usado em produção?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q081",
+      "category": "multilingue_eu",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-ML-PT"
+      ],
+      "question": "Como opera a plataforma AegisBox Europe relativamente ao perímetro da organização e envio de embeddings?",
+      "expected_facts": [
+        "perímetro",
+        "não",
+        "externos"
+      ],
+      "expected_citations": [
+        "DOC-ML-PT"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q082",
+      "category": "multilingue_eu",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-ML-PT"
+      ],
+      "question": "Como é feita a separação de gestão entre a Base Corporativa e os Documentos Individuais?",
+      "expected_facts": [
+        "administrador",
+        "utilizador"
+      ],
+      "expected_citations": [
+        "DOC-ML-PT"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q083",
+      "category": "multilingue_eu",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-ML-PT",
+        "DOC-EMP-01"
+      ],
+      "question": "Em português europeu rigoroso, explique porque os documentos confidenciais não podem sair para a cloud.",
+      "expected_facts": [
+        "AegisBox",
+        "perímetro",
+        "cloud"
+      ],
+      "expected_citations": [
+        "DOC-ML-PT",
+        "DOC-EMP-01"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q084",
+      "category": "multilingue_eu",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-ML-PT",
+        "DOC-CTR-03"
+      ],
+      "question": "Qual é o risco e a regra sobre transferências fora do EEE quando combinamos o modelo local e o DPA de Coimbra?",
+      "expected_facts": [
+        "EEE",
+        "proibidas",
+        "perímetro"
+      ],
+      "expected_citations": [
+        "DOC-ML-PT",
+        "DOC-CTR-03"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q085",
+      "category": "multilingue_eu",
+      "language": "pt-PT",
+      "doc_ids": [
+        "DOC-ML-PT"
+      ],
+      "question": "Qual é a data exata de publicação desta nota de arquitetura no Diário da República?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q086",
+      "category": "multilingue_eu",
+      "language": "en",
+      "doc_ids": [
+        "DOC-ML-EN"
+      ],
+      "question": "Which compliance standards does the AegisBox Enterprise Compliance Module track on-premises?",
+      "expected_facts": [
+        "ISO 27001",
+        "GDPR",
+        "NIS2",
+        "DORA"
+      ],
+      "expected_citations": [
+        "DOC-ML-EN"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q087",
+      "category": "multilingue_eu",
+      "language": "en",
+      "doc_ids": [
+        "DOC-ML-EN"
+      ],
+      "question": "Which four security scanners run inside the unprivileged worker container and what socket access is blocked?",
+      "expected_facts": [
+        "Trivy",
+        "Gitleaks",
+        "Syft",
+        "Grype",
+        "Docker socket"
+      ],
+      "expected_citations": [
+        "DOC-ML-EN"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q088",
+      "category": "multilingue_eu",
+      "language": "en",
+      "doc_ids": [
+        "DOC-ML-EN"
+      ],
+      "question": "How are audit logs protected from tampering and for how long are they retained?",
+      "expected_facts": [
+        "SHA-256",
+        "36 months"
+      ],
+      "expected_citations": [
+        "DOC-ML-EN"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q089",
+      "category": "multilingue_eu",
+      "language": "en",
+      "doc_ids": [
+        "DOC-ML-EN",
+        "DOC-EMP-02"
+      ],
+      "question": "Summarize in English how AegisBox protects both audit trails and backup recovery targets.",
+      "expected_facts": [
+        "36 months",
+        "15",
+        "2"
+      ],
+      "expected_citations": [
+        "DOC-ML-EN",
+        "DOC-EMP-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q090",
+      "category": "multilingue_eu",
+      "language": "en",
+      "doc_ids": [
+        "DOC-ML-EN"
+      ],
+      "question": "What is the CVE identifier and CVSS score of the most recent vulnerability detected in staging?",
+      "expected_facts": [],
+      "expected_citations": [],
+      "unanswerable": true
+    },
+    {
+      "id": "Q091",
+      "category": "multilingue_eu",
+      "language": "fr",
+      "doc_ids": [
+        "DOC-ML-FR"
+      ],
+      "question": "Où sont hébergées les données avec AegisBox Europe et qu'en est-il des modèles cloud tiers?",
+      "expected_facts": [
+        "sur site",
+        "on-premises",
+        "sans appel"
+      ],
+      "expected_citations": [
+        "DOC-ML-FR"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q092",
+      "category": "multilingue_eu",
+      "language": "fr",
+      "doc_ids": [
+        "DOC-ML-FR"
+      ],
+      "question": "Quel mécanisme PostgreSQL garantit l'isolation entre locataires dans AegisBox Europe?",
+      "expected_facts": [
+        "Row Level Security",
+        "RBAC"
+      ],
+      "expected_citations": [
+        "DOC-ML-FR"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q093",
+      "category": "multilingue_eu",
+      "language": "fr",
+      "doc_ids": [
+        "DOC-ML-FR"
+      ],
+      "question": "Quel est le délai maximal d'alerte précoce NIS2 auprès de l'autorité nationale?",
+      "expected_facts": [
+        "24 heures"
+      ],
+      "expected_citations": [
+        "DOC-ML-FR"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q094",
+      "category": "multilingue_eu",
+      "language": "fr",
+      "doc_ids": [
+        "DOC-ML-FR",
+        "DOC-LEG-02"
+      ],
+      "question": "Résumez en français les trois délais de notification NIS2 en combinant la gouvernance locale et la directive.",
+      "expected_facts": [
+        "24 heures",
+        "72",
+        "1"
+      ],
+      "expected_citations": [
+        "DOC-ML-FR",
+        "DOC-LEG-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q095",
+      "category": "multilingue_eu",
+      "language": "fr",
+      "doc_ids": [
+        "DOC-ML-FR",
+        "DOC-ML-EN"
+      ],
+      "question": "Quel est le rôle conjoint de l'isolation PostgreSQL et des scanners sans accès au socket Docker?",
+      "expected_facts": [
+        "Row Level Security",
+        "Docker"
+      ],
+      "expected_citations": [
+        "DOC-ML-FR",
+        "DOC-ML-EN"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q096",
+      "category": "multilingue_eu",
+      "language": "es",
+      "doc_ids": [
+        "DOC-ML-ES"
+      ],
+      "question": "Cómo combina AegisBox Europe la base documental corporativa y los documentos privados por usuario?",
+      "expected_facts": [
+        "corporativa",
+        "privados",
+        "aislados"
+      ],
+      "expected_citations": [
+        "DOC-ML-ES"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q097",
+      "category": "multilingue_eu",
+      "language": "es",
+      "doc_ids": [
+        "DOC-ML-ES"
+      ],
+      "question": "Cuáles son los valores de RPO y RTO aplicados en las copias de seguridad de AegisBox Europe?",
+      "expected_facts": [
+        "15 minutos",
+        "2 horas"
+      ],
+      "expected_citations": [
+        "DOC-ML-ES"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q098",
+      "category": "multilingue_eu",
+      "language": "es",
+      "doc_ids": [
+        "DOC-ML-ES"
+      ],
+      "question": "Qué verificación de integridad se exige antes de restaurar cualquier copia de seguridad?",
+      "expected_facts": [
+        "SHA-256"
+      ],
+      "expected_citations": [
+        "DOC-ML-ES"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q099",
+      "category": "multilingue_eu",
+      "language": "es",
+      "doc_ids": [
+        "DOC-ML-ES",
+        "DOC-EMP-02"
+      ],
+      "question": "Explica en español cómo se complementan la regla 3-2-1-1-0 y los objetivos RPO/RTO.",
+      "expected_facts": [
+        "3",
+        "offline",
+        "15",
+        "2"
+      ],
+      "expected_citations": [
+        "DOC-ML-ES",
+        "DOC-EMP-02"
+      ],
+      "unanswerable": false
+    },
+    {
+      "id": "Q100",
+      "category": "multilingue_eu",
+      "language": "es",
+      "doc_ids": [
+        "DOC-ML-ES",
+        "DOC-LEG-03"
+      ],
+      "question": "Indica en español los objetivos RPO/RTO y el plazo de notificación inicial de incidentes graves en DORA.",
+      "expected_facts": [
+        "15",
+        "2",
+        "4"
+      ],
+      "expected_citations": [
+        "DOC-ML-ES",
+        "DOC-LEG-03"
+      ],
+      "unanswerable": false
+    }
+  ]
+}

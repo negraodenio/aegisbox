@@ -1,0 +1,14 @@
+CONTRATO DE PRESTAÇÃO DE SERVIÇOS CLOUD SOBERANOS
+Data de celebração: 2026-01-15
+PRIMEIRA OUTORGANTE: Lusitano Banco S.A.
+SEGUNDA OUTORGANTE: IberiaSec Lda.
+
+CLÁUSULA 1.ª — Objeto e Níveis de Serviço
+A Segunda Outorgante obriga-se a operar a infraestrutura privada AegisBox em território da União Europeia, assegurando disponibilidade mensal mínima de 99,9% e tempo máximo de resposta crítica de 15 minutos, conforme especificado no Anexo A.
+
+CLÁUSULA 2.ª — Proteção de Dados e Subcontratação
+Para efeitos do Regulamento (UE) 2016/679 (RGPD) e da Lei n.º 58/2019, a Segunda Outorgante atua exclusivamente enquanto subcontratante, estando proibida qualquer transferência internacional para fora do Espaço Económico Europeu sem aprovação escrita prévia.
+As chaves criptográficas de clientes são mantidas em HSM gerido exclusivamente pela Primeira Outorgante, com auditoria trimestral independente e registo integral no sistema Control Center.
+
+ANEXO A — Métricas Técnicas SLA
+Latência p95 do Portal AegisBox API <= 250 ms; retenção de backups cifrados durante 36 meses.

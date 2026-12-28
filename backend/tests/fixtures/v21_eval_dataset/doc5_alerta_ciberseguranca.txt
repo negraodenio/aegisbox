@@ -1,0 +1,8 @@
+BOLETIM DE INTELIGÊNCIA DE CIBERSEGURANÇA — OWASP & MITRE ATLAS
+
+Secção 1: Vulnerabilidades Críticas em Dependências Python
+Achado CYBER-01: A vulnerabilidade CVE-2026-21441 afeta o componente urllib3 e impacta os serviços dependentes como o Portal AegisBox API.
+Achado CYBER-02: A vulnerabilidade CVE-2023-32681 afeta a biblioteca requests em versões anteriores à 2.31.0.
+
+Secção 2: Controlos e Riscos IA (OWASP LLM01:2026 / MITRE ATLAS)
+Mitigação obrigatória contra injeção de prompts e abuso de ferramentas em gateways RAG através do controlo GDPR-02 e ISO-05.

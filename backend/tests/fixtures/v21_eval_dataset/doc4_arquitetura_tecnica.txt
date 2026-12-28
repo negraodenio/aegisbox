@@ -1,0 +1,10 @@
+# ADR-012 Arquitetura de Serviços Internos e Dependências
+
+## Secção 1: Componentes do Portal AegisBox API
+O sistema Portal AegisBox API integra os serviços FastAPI, Talk to Data e LibreChat sobre PostgreSQL + pgvector e MongoDB.
+O serviço Portal AegisBox API depende diretamente das bibliotecas Python httpx, urllib3, requests e PyYAML.
+A camada de inferência local utiliza Ollama com o modelo bge-m3:567m para embeddings e qwen2.5:0.5b em staging.
+
+## Secção 2: Integração Externa (Risco em revisão)
+O módulo legado de telemetria comunica com http://telemetry-legacy.internal-vendor.org:8080/push sem encriptação TLS.
+Procedimento 1.1: Verificar dependências Python antes de cada lançamento de versão.

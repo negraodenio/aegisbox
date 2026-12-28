@@ -1,0 +1,10 @@
+DIPLOMA ENQUADRAMENTO REGULAMENTAR EUROPEU E NACIONAL
+
+Regulamento (UE) 2016/679 (RGPD) e Lei n.º 58/2019 (Portugal)
+O Regulamento (UE) 2016/679 revoga a Diretiva 95/46/CE. A Lei n.º 58/2019 revoga expressamente a Lei n.º 67/98.
+
+Diretiva (UE) 2022/2555 (NIS2) — Segurança das Redes e da Informação
+A Diretiva (UE) 2022/2555 (NIS2) revoga a Diretiva (UE) 2016/1148 (NIS1).
+Artigo 21.º — Medidas de gestão de riscos de cibersegurança.
+Requisito NIS2-04: As entidades essenciais devem assegurar a segurança da cadeia de fornecimento, inventário SBOM e gestão de vulnerabilidades técnicas.
+Artigo 28.º do RGPD: Os contratos com subcontratantes devem incorporar garantias explícitas de tratamento de dados pessoais.

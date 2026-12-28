@@ -1,0 +1,4 @@
+Fornecedor,Departamento,Produto,KPI_Disponibilidade,SLA_Alvo,Orcamento_EUR
+Lusitania Digital Solutions S.A.,Infraestrutura,Portal AegisBox API,99.92%,99.9%,50000
+Ventus Infraestruturas Tecnologicas Lda.,Redes,Ligacao MPLS,99.75%,99.5%,24000
+DataSafe Europe Lda.,Seguranca,Arquivo Cifrado,100.00%,99.9%,18000

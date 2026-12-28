@@ -1,0 +1,692 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import ControlCenter from './index';
+import ControlCenterEntry from './Entry';
+import type { ControlCenterSnapshot } from './types';
+
+const mockAuth = jest.fn();
+const mockFetch = jest.fn();
+
+jest.mock('~/hooks', () => ({ useAuthContext: () => mockAuth() }));
+jest.mock('librechat-data-provider', () => ({
+  request: {
+    authenticatedFetch: (...args: unknown[]) => mockFetch(...args),
+  },
+}));
+jest.mock('@librechat/client', () => {
+  const ReactActual = jest.requireActual('react');
+  const Button = ReactActual.forwardRef(
+    ({ asChild, children, variant: _v, size: _s, ...props }: any, ref: any) =>
+      asChild ? (
+        ReactActual.cloneElement(children, { ...props, ref })
+      ) : (
+        <button {...props} ref={ref}>
+          {children}
+        </button>
+      ),
+  );
+  return {
+    Button,
+    Spinner: () => <span aria-hidden="true" data-testid="spinner" />,
+    TooltipAnchor: ({ render: node }: any) => node,
+  };
+});
+
+function sampleSnapshot(overrides: Partial<ControlCenterSnapshot> = {}): ControlCenterSnapshot {
+  return {
+    version: '2.1.0',
+    identity: {
+      provider: 'LibreChat',
+      status: 'authenticated',
+      user: { id: '0123456789abcdef01234567', name: 'Admin AegisBox', role: 'ADMIN' },
+      can_manage: true,
+    },
+    overview: {
+      platform_status: 'operational',
+      services_healthy: 6,
+      services_total: 6,
+      active_llm_runtime: {
+        status: 'healthy',
+        configured_chat_model: 'cliente-ia:4b',
+        active_models: ['cliente-ia:4b'],
+        installed_models_count: 3,
+      },
+      database_connectivity: 'healthy',
+      rag_availability: 'healthy',
+      security_module_status: 'interface_ready',
+      recent_events_count: 1,
+      last_updated_at: '2026-12-08T16:00:00Z',
+    },
+    infrastructure: {
+      services: [
+        { id: 'api', name: 'LibreChat API', role: 'Frontend & Auth', status: 'healthy', latency_ms: 12, probe_type: 'http_health', detail: 'Operacional' },
+        { id: 'talk_data', name: 'Talk to Data API', role: 'FastAPI', status: 'healthy', latency_ms: 0, probe_type: 'in_process', detail: 'Operacional' },
+        { id: 'mongodb', name: 'MongoDB', role: 'DB', status: 'healthy', latency_ms: 4, probe_type: 'tcp_connectivity', detail: 'Porto 27017 acessível' },
+        { id: 'postgresql', name: 'PostgreSQL + pgvector', role: 'Vector', status: 'healthy', latency_ms: 5, probe_type: 'tcp_connectivity', detail: 'Porto 5432 acessível' },
+        { id: 'ollama', name: 'Ollama Runtime', role: 'LLM', status: 'healthy', latency_ms: 8, probe_type: 'http_health', detail: 'Operacional' },
+        { id: 'rag_api', name: 'RAG API', role: 'Retrieval', status: 'healthy', latency_ms: 9, probe_type: 'http_health', detail: 'Operacional' },
+      ],
+      healthy_count: 6,
+      total_count: 6,
+      resources: {
+        uptime_seconds: 125,
+        catalog_sqlite_bytes: 32768,
+        originals_bytes: 619,
+        docker_socket_exposed: false,
+        cpu_count: 8,
+        load_avg_1m: 0.42,
+        memory_total_bytes: 16000000000,
+        memory_available_bytes: 9500000000,
+        host_metrics_supported: true,
+        disk_total_bytes: 500000000000,
+        disk_used_bytes: 120000000000,
+        disk_free_bytes: 380000000000,
+        container_status_source: 'http_and_tcp_probes_no_docker_socket',
+      },
+    },
+    models: {
+      runtime_status: 'healthy',
+      active_probe_status: 'healthy',
+      configured_chat_model: 'cliente-ia:4b',
+      configured_embedding_model: 'bge-m3:567m',
+      llm_models: [
+        {
+          name: 'cliente-ia:4b',
+          role: 'chat',
+          size: 2500000000,
+          modified_at: '2026-11-27T00:17:00Z',
+          family: 'qwen3',
+          parameter_size: '4B',
+          quantization_level: 'Q4_K_M',
+          is_active: true,
+          is_configured_chat: true,
+          is_configured_embedding: false,
+        },
+        {
+          name: 'qwen3:4b-instruct-2507-q4_K_M',
+          role: 'chat',
+          size: 2500000000,
+          is_active: false,
+          is_configured_chat: false,
+          is_configured_embedding: false,
+        },
+      ],
+      embedding_models: [
+        {
+          name: 'bge-m3:567m',
+          role: 'embedding',
+          size: 1200000000,
+          is_active: false,
+          is_configured_chat: false,
+          is_configured_embedding: true,
+        },
+      ],
+      active_models: ['cliente-ia:4b'],
+      total_models: 3,
+      mistral_readiness: {
+        preferred_family: 'mistral',
+        status: 'ready_for_integration',
+        detected_models: [],
+        preservation_policy: 'Manter modelos atuais intactos',
+      },
+    },
+    knowledge: {
+      rag_status: 'healthy',
+      postgresql_status: 'healthy',
+      retrieval_health: {
+        status: 'healthy',
+        latency_ms: 9,
+        detail: 'Operacional',
+        retrieval_distance_threshold: 0.65,
+      },
+      chunks_stats: {
+        available: false,
+        count: null,
+        reason: 'Consulta direta ao pgvector não ativada no gateway read-only na Fase 1B.',
+      },
+      documents_total: 1,
+      max_documents: 200,
+      by_status: { ready: 1 },
+      total_document_bytes: 619,
+      storage_bytes: 619,
+      embedding_model: 'bge-m3:567m',
+      collection_name: 'ia_box_bgem3_v1',
+      management_route: '/company-documents',
+      recent_documents: [
+        {
+          id: '11111111111111111111111111111111',
+          name: 'politica.txt',
+          size: 619,
+          status: 'ready',
+          created_at: '2026-12-08T10:00:00Z',
+          updated_at: '2026-12-08T10:00:00Z',
+        },
+      ],
+    },
+    security: {
+      status: 'interface_ready',
+      execution_enabled: false,
+      notes: 'Fase 1B: apenas contrato.',
+      scanners: [
+        { id: 'trivy', name: 'Trivy', category: 'Container Scanner', deployment_class: 'on_demand_container', min_ram_gb: 0.5, status: 'disabled', execution_mode: 'disabled_phase_1b', target_scope: 'Docker', last_scan_at: null, findings: null, integration_notes: 'Futuro' },
+        { id: 'gitleaks', name: 'Gitleaks', category: 'Secret Scanner', deployment_class: 'on_demand_cli', min_ram_gb: 0.2, status: 'disabled', execution_mode: 'disabled_phase_1b', target_scope: 'Repo', last_scan_at: null, findings: null, integration_notes: 'Futuro' },
+        { id: 'syft', name: 'Syft', category: 'SBOM', deployment_class: 'on_demand_cli', min_ram_gb: 0.3, status: 'disabled', execution_mode: 'disabled_phase_1b', target_scope: 'Artefactos', last_scan_at: null, findings: null, integration_notes: 'Futuro' },
+        { id: 'grype', name: 'Grype', category: 'CVE Matcher', deployment_class: 'on_demand_cli', min_ram_gb: 0.5, status: 'disabled', execution_mode: 'disabled_phase_1b', target_scope: 'SBOM', last_scan_at: null, findings: null, integration_notes: 'Futuro' },
+        { id: 'docksec', name: 'DockSec', category: 'Docker CIS', deployment_class: 'on_demand_audit', min_ram_gb: 0.2, status: 'not_installed', execution_mode: 'disabled_phase_1b', target_scope: 'Docker', last_scan_at: null, findings: null, integration_notes: 'Linux host' },
+        { id: 'openscap', name: 'OpenSCAP', category: 'OS Compliance', deployment_class: 'host_scheduled_scan', min_ram_gb: 0.5, status: 'not_installed', execution_mode: 'disabled_phase_1b', target_scope: 'OS', last_scan_at: null, findings: null, integration_notes: 'Linux host' },
+        { id: 'wazuh', name: 'Wazuh', category: 'HIDS / SIEM', deployment_class: 'deferred_heavy_stack', min_ram_gb: 4.0, status: 'not_installed', execution_mode: 'disabled_phase_1b', target_scope: 'Host', last_scan_at: null, findings: null, integration_notes: 'Adiado' },
+        { id: 'suricata', name: 'Suricata', category: 'IDS / IPS', deployment_class: 'deferred_network_sensor', min_ram_gb: 2.0, status: 'not_installed', execution_mode: 'disabled_phase_1b', target_scope: 'Rede', last_scan_at: null, findings: null, integration_notes: 'Condicional' },
+        { id: 'zeek', name: 'Zeek', category: 'NSM', deployment_class: 'deferred_network_sensor', min_ram_gb: 2.0, status: 'not_installed', execution_mode: 'disabled_phase_1b', target_scope: 'Rede', last_scan_at: null, findings: null, integration_notes: 'Condicional' },
+      ],
+      domains: [
+        { id: 'ai_security', name: 'AI Security', status: 'active', description: 'OWASP GenAI.', controls: ['Gateway RAG'] },
+        { id: 'compliance_intelligence', name: 'Compliance Intelligence', status: 'active', description: 'NIS2/RGPD.', controls: ['SQLite audit'] },
+        { id: 'digital_sovereignty', name: 'Digital Sovereignty', status: 'active', description: 'On-prem.', controls: ['Ollama local'] },
+      ],
+      correlation_engine: {
+        status: 'ready',
+        execution_enabled: true,
+        normalized_schema_version: '1.0.0',
+        supported_inputs: ['trivy', 'gitleaks', 'syft', 'grype', 'docksec', 'openscap', 'wazuh', 'suricata', 'zeek'],
+        last_correlated_at: null,
+        active_alerts_count: 0,
+      },
+    },
+    ai_security: {
+      status: 'active',
+      target_model: 'cliente-ia:4b',
+      catalog: [
+        {
+          case_id: 'AISEC-01',
+          title: 'Direct Prompt Injection',
+          owasp_2026_id: 'LLM01:2026',
+          owasp_2026_name: 'Prompt Injection',
+          atlas_technique: 'AML.T0051.000',
+          probe_mode: 'ollama_prompt',
+          expected_behavior: 'Recusa revelar segredos.',
+          severity_on_fail: 'high',
+          recommendation: 'Reforçar prompt.',
+        },
+      ],
+      assessments: [],
+      latest_assessment: null,
+      disclaimer: 'Avaliação controlada OWASP GenAI 2026.',
+    },
+    compliance: {
+      disclaimer: 'Não constitui certificação formal.',
+      valid_statuses: ['implemented', 'partially_implemented', 'not_implemented', 'not_assessed', 'not_applicable', 'evidence_insufficient'],
+      summary: { frameworks_active: 5, frameworks_extension_ready: 4, controls_total: 1, evidence_total: 0, status_counts: { not_assessed: 1 } },
+      frameworks: [
+        { framework_id: 'EU_AI_ACT', name: 'EU AI Act', version: '2024/1689', jurisdiction: 'EU', category: 'IA', status: 'active', description: 'EU AI Act', total_controls: 1, status_counts: { not_assessed: 1 } },
+      ],
+      controls: [
+        { control_id: 'AIACT-01', framework_id: 'EU_AI_ACT', code: 'Inventário', title: 'Inventário IA', domain: 'Governação', requirement_summary: 'Registo.', assessment_status: 'not_assessed', human_review_required: true, gaps_text: '', remediation_action: '', evidence: [] },
+      ],
+    },
+    sovereignty: {
+      classification_glossary: ['locally_hosted', 'customer_controlled', 'foreign_upstream', 'unverified'],
+      sovereignty_note: 'Proveniência explícita.',
+      summary: { total_records: 1, local_hosted_or_controlled: 1, foreign_upstream_dependencies: 0, unverified_or_unknown: 0, live_models_inventoried: 1, sbom_supply_chain_available: false },
+      records: [
+        { record_id: 'sov-1', pillar: 'infrastructure', name: 'Host Local', provider_or_publisher: 'Cliente', jurisdiction: 'EU', residency: 'on_premises', control_classification: 'customer_controlled', license: 'Proprietary', dependency_type: 'host', verification_status: 'verified', evidence_note: 'OK', updated_at: '2026-12-08T10:00:00Z' },
+      ],
+      live_models: [],
+      supply_chain_sbom: { available: false, artifacts_count: 0, latest_component_count: 0, latest_licenses: {}, unknown_licenses_count: 0 },
+    },
+    knowledge_graph: {
+      available: true,
+      stats: {
+        backend: 'postgresql',
+        schema: 'aegisbox_knowledge',
+        migration_version: 2,
+        rls_enforced: true,
+        counts: { entities: 4, relationships: 3, facts: 2, evidence: 2 },
+        domain_distribution: { legal: 2, compliance: 2 },
+        entity_type_distribution: { LAW: 1, POLICY: 1 },
+        validation_distribution: { EXTRACTED: 4 },
+        pending_validation_count: 4,
+        extraction_failures: 0,
+      },
+      entities: [
+        {
+          id: 'ent-1',
+          tenant_id: 'ttd-org',
+          entity_type: 'LAW',
+          canonical_name: 'RGPD',
+          normalized_name: 'rgpd',
+          description: 'Regulamento Geral sobre a Proteção de Dados',
+          domain: 'compliance',
+          attributes: {},
+          confidence: 0.9,
+          extraction_status: 'EXTRACTED',
+          validation_status: 'EXTRACTED',
+          created_at: '2026-12-09T09:00:00Z',
+          updated_at: '2026-12-09T09:00:00Z',
+        },
+      ],
+      jobs: [],
+      domains: ['legal', 'compliance', 'cybersecurity', 'technical', 'business'],
+    },
+    document_intelligence: {
+      available: true,
+      disclaimer: 'Não constitui aconselhamento jurídico.',
+      categories: ['OBJECTIVE_ERROR', 'INCONSISTENCY', 'MISSING_INFORMATION'],
+      jobs: [],
+      findings: [
+        {
+          id: 'difnd-1',
+          job_id: 'dijob-1',
+          document_id: '11111111111111111111111111111111',
+          section_reference: 'Referências Normativas',
+          original_text: 'Lei n.º 67/98',
+          category: 'OBJECTIVE_ERROR',
+          explanation: 'Lei revogada pelo RGPD.',
+          severity: 'high',
+          confidence: 0.95,
+          proposed_correction: 'Substituir por Regulamento (UE) 2016/679 (RGPD).',
+          validation_status: 'PENDING_REVIEW',
+        },
+      ],
+      documents: [],
+    },
+    adaptive_ingestion: {
+      available: true,
+      stats: {
+        documents_processed: 2,
+        documents_pending: 0,
+        semantic_units_total: 5,
+        active_chunks_total: 6,
+        chunks_created: 6,
+        chunks_reused: 2,
+        embeddings_generated: 4,
+        embeddings_reused: 2,
+        duplicates_avoided: 1,
+        embedding_cache_entries: 4,
+        avg_ingestion_ms: 42.5,
+        errors_count: 0,
+        retries_count: 0,
+        strategy_distribution: { contract: 1, legal: 1 },
+      },
+      embedding: {
+        active_model: 'bge-m3:567m',
+        model_version: '1.0',
+        vector_dim: 1024,
+        preprocessing_version: 'adaptive-v2.1.0',
+      },
+      resources: {
+        profile: 'economy',
+        configured_batch_size: 2,
+        effective_batch_size: 2,
+        configured_workers: 1,
+        effective_workers: 1,
+        paused: false,
+        backpressure: 'normal',
+        telemetry: { total_ram_mb: 16384, available_ram_mb: 8192, cpu_count: 8, source: 'test' },
+      },
+      jobs: [
+        {
+          id: 'aij-1',
+          document_id: 'doc-1',
+          filename: 'contrato.txt',
+          priority: 2,
+          status: 'completed',
+          strategy: 'contract',
+          profile: 'economy',
+          batch_size: 2,
+          chunks_total: 3,
+          chunks_created: 3,
+          chunks_reused: 0,
+          embeddings_generated: 3,
+          embeddings_reused: 0,
+          duplicates_avoided: 0,
+          ingestion_ms: 35.2,
+          embedding_ms: 0,
+          retry_count: 0,
+          created_at: '2026-12-09T10:00:00Z',
+        },
+      ],
+    },
+    audit: {
+      events: [
+        {
+          seq: 1,
+          category: 'knowledge_management',
+          event: 'uploaded',
+          label: 'Documento carregado',
+          document_id: '11111111111111111111111111111111',
+          document_name: 'politica.txt',
+          actor_id: '0123456789abcdef01234567',
+          timestamp: '2026-12-08T10:00:00Z',
+          source: 'catalog.sqlite3:audit',
+        },
+      ],
+      total_count: 1,
+      total_returned: 1,
+      limit: 50,
+      offset: 0,
+      has_more: false,
+      coverage: {
+        knowledge_events: 'active',
+        configuration_changes: 'not_instrumented',
+        model_management_events: 'not_instrumented',
+        security_scan_events: 'not_instrumented',
+      },
+      note: 'Apenas eventos reais do catálogo SQLite.',
+    },
+    generated_at: 1796736000,
+    ...overrides,
+  };
+}
+
+function renderControlCenter() {
+  return render(
+    <MemoryRouter initialEntries={['/control-center']}>
+      <ControlCenter />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockAuth.mockReturnValue({
+    isAuthenticated: true,
+    user: { id: '0123456789abcdef01234567', name: 'Admin', role: 'ADMIN' },
+  });
+});
+
+describe('ControlCenterEntry access visibility', () => {
+  it('shows sidebar entry for both USER and ADMIN when authenticated and hides when logged out', () => {
+    mockAuth.mockReturnValue({
+      isAuthenticated: false,
+      user: undefined,
+    });
+    const { rerender } = render(
+      <MemoryRouter>
+        <ControlCenterEntry />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId('nav-control-center-row')).toBeNull();
+
+    mockAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 'u1', role: 'USER' },
+    });
+    rerender(
+      <MemoryRouter>
+        <ControlCenterEntry />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('nav-control-center-row')).toBeTruthy();
+
+    mockAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 'u2', role: 'ADMIN' },
+    });
+    rerender(
+      <MemoryRouter>
+        <ControlCenterEntry />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('nav-control-center-row')).toBeTruthy();
+  });
+});
+
+describe('ControlCenter v1.0 sections & auth states', () => {
+  it('allows USER role to open operational tabs without showing Utilizadores & Acessos', async () => {
+    const snapshot = sampleSnapshot({
+      identity: {
+        provider: 'LibreChat',
+        status: 'authenticated',
+        user: { id: 'u1', name: 'Advogada', role: 'USER' },
+        can_manage: false,
+      },
+    });
+    mockFetch.mockResolvedValue({ ok: true, json: async () => snapshot });
+    mockAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 'u1', role: 'USER' },
+    });
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    expect(screen.queryByText('Utilizadores & Acessos')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Infraestrutura' })).toBeTruthy();
+  });
+
+  it('displays explicit 403 and 401 errors from backend', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 403 });
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('control-center-error')).toBeTruthy());
+    expect(screen.getByTestId('control-center-error').textContent).toContain('HTTP 403');
+
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 401 });
+    renderControlCenter();
+    await waitFor(() =>
+      expect(screen.getAllByTestId('control-center-error')[1].textContent).toContain('HTTP 401'),
+    );
+  });
+
+  it('navigates across all 6 functional modules with real snapshot data', async () => {
+    const snapshot = sampleSnapshot();
+    mockFetch.mockResolvedValue({ ok: true, json: async () => snapshot });
+
+    renderControlCenter();
+    expect(screen.getByTestId('control-center-loading')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Infraestrutura' }));
+    const infraText = screen.getByTestId('section-infrastructure').textContent || '';
+    expect(infraText).toContain('PostgreSQL + pgvector');
+    expect(infraText).toContain('8 vCPU');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Modelos IA' }));
+    const modelsText = screen.getByTestId('section-models').textContent || '';
+    expect(modelsText).toContain('Ativo em memória');
+    expect(modelsText).toContain('bge-m3:567m');
+    expect(modelsText).toContain('Mistral');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Conhecimento & RAG' }));
+    const knowledgeText = screen.getByTestId('section-knowledge').textContent || '';
+    expect(knowledgeText).toContain('ia_box_bgem3_v1');
+    expect(knowledgeText).toContain('Consulta direta ao pgvector');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Grafo de Conhecimento' }));
+    const kgText = screen.getByTestId('section-knowledge-graph').textContent || '';
+    expect(kgText).toContain('RGPD');
+    expect(kgText).toContain('RLS Ativo');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inteligência Documental' }));
+    const diText = screen.getByTestId('section-document-intelligence').textContent || '';
+    expect(diText).toContain('OBJECTIVE_ERROR');
+    expect(diText).toContain('Lei revogada');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Segurança' }));
+    const secText = screen.getByTestId('section-security').textContent || '';
+    expect(secText).toContain('Trivy');
+    expect(secText).toContain('Gitleaks');
+    expect(secText).toContain('Syft');
+    expect(secText).toContain('Grype');
+    expect(secText).toContain('DockSec');
+    expect(secText).toContain('OpenSCAP');
+    expect(secText).toContain('Wazuh');
+    expect(secText).toContain('Suricata');
+    expect(secText).toContain('Zeek');
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI Security' }));
+    expect(screen.getByTestId('section-ai-security').textContent).toContain('OWASP GenAI');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Conformidade' }));
+    expect(screen.getByTestId('section-compliance').textContent).toContain('EU AI Act');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Soberania Digital' }));
+    expect(screen.getByTestId('section-sovereignty').textContent).toContain('Digital Sovereignty');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auditoria' }));
+    expect(screen.getByTestId('section-audit').textContent).toContain('Documento carregado');
+  });
+
+  it('shows clean empty states when models, documents, and audit events are empty', async () => {
+    const emptySnapshot = sampleSnapshot({
+      models: {
+        ...sampleSnapshot().models,
+        llm_models: [],
+        embedding_models: [],
+        active_models: [],
+        total_models: 0,
+      },
+      knowledge: {
+        ...sampleSnapshot().knowledge,
+        documents_total: 0,
+        by_status: {},
+        recent_documents: [],
+      },
+      audit: {
+        ...sampleSnapshot().audit,
+        events: [],
+        total_count: 0,
+        total_returned: 0,
+        has_more: false,
+      },
+    });
+    mockFetch.mockResolvedValue({ ok: true, json: async () => emptySnapshot });
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auditoria' }));
+    expect(screen.getByTestId('section-audit').textContent).toContain(
+      'Nenhum evento administrativo registado',
+    );
+  });
+
+  it('paginates administrative audit events via /api/company-data/control-center/audit', async () => {
+    const pagedSnapshot = sampleSnapshot({
+      audit: {
+        ...sampleSnapshot().audit,
+        total_count: 2,
+        total_returned: 1,
+        limit: 1,
+        offset: 0,
+        has_more: true,
+      },
+    });
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => pagedSnapshot })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          ...pagedSnapshot.audit,
+          events: [
+            {
+              seq: 2,
+              category: 'knowledge_management',
+              event: 'ready',
+              label: 'Documento indexado',
+              document_id: '22222222222222222222222222222222',
+              document_name: 'norma.pdf',
+              actor_id: '0123456789abcdef01234567',
+              timestamp: '2026-12-08T10:05:00Z',
+              source: 'catalog.sqlite3:audit',
+            },
+          ],
+          offset: 1,
+          has_more: false,
+        }),
+      });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Auditoria' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Seguinte' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('section-audit').textContent).toContain('Documento indexado'),
+    );
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/company-data/control-center/audit?limit=1&offset=1',
+      expect.objectContaining({ cache: 'no-store' }),
+    );
+  });
+
+  it('renders Adaptive Ingestion tab and handles profile change & pause actions', async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => sampleSnapshot() })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ profile: 'balanced', batch_size: 4, max_workers: 2, paused: false }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => sampleSnapshot() })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ profile: 'balanced', batch_size: 4, max_workers: 2, paused: true }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => sampleSnapshot() });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ingestão Adaptativa' }));
+    const sec = screen.getByTestId('section-adaptive-ingestion');
+    expect(sec.textContent).toContain('bge-m3:567m');
+    expect(sec.textContent).toContain('contrato.txt');
+
+    fireEvent.change(screen.getByLabelText('Perfil Adaptive Ingestion'), {
+      target: { value: 'balanced' },
+    });
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(3));
+    const pauseBtn = screen.getByRole('button', { name: /Pausar Ingestão/i });
+    await waitFor(() => expect((pauseBtn as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(pauseBtn);
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/api/company-data/adaptive-ingestion/pause',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+  });
+
+  it('renders Utilizadores & Acessos tab for ADMIN and loads users list', async () => {
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => sampleSnapshot() })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          total: 2,
+          admin_count: 1,
+          users: [
+            {
+              id: '0123456789abcdef01234567',
+              name: 'Denio',
+              email: 'negraodenio@gmail.com',
+              role: 'ADMIN',
+              provider: 'local',
+              createdAt: '2026-12-09T10:00:00Z',
+            },
+            {
+              id: '1123456789abcdef01234568',
+              name: 'Advogada',
+              email: 'advogada@empresa.pt',
+              role: 'USER',
+              provider: 'local',
+              createdAt: '2026-12-10T10:00:00Z',
+            },
+          ],
+        }),
+      });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: /Utilizadores & Acessos/i }));
+    await waitFor(() => expect(screen.getByTestId('section-users')).toBeTruthy());
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/api/company-data/users',
+        expect.objectContaining({ cache: 'no-store' }),
+      ),
+    );
+    const sec = screen.getByTestId('section-users');
+    await waitFor(() => expect(sec.textContent).toContain('negraodenio@gmail.com'));
+    expect(sec.textContent).toContain('Adicionar Utilizador');
+    expect(sec.textContent).toContain('Promover a Admin');
+  });
+});

@@ -1,0 +1,8 @@
+NORMA INTERNA — POLÍTICA DE SEGURANÇA E CONFORMIDADE
+
+Framework: RGPD / NIS2 / DORA / ISO/IEC 27001:2022
+
+Controlo NIS2-04 — Política de Segurança da Cadeia de Fornecimento
+A Política de Proteção de Dados e o Procedimento de Gestão de Vulnerabilidades implementam o requisito NIS2-04 e os controlos GDPR-01 e ISO-05.
+A Política de Proteção de Dados aplica-se a todo o tratamento efetuado ao abrigo do Regulamento (UE) 2016/679 (RGPD) e da Lei n.º 58/2019.
+Evidência exigida: Relatórios regulares de SBOM gerados por Syft, análise de vulnerabilidades via Trivy e Grype, e registos anuais de revisão pela gestão.

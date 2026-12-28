@@ -1,0 +1,9 @@
+[Unit]
+Description=AegisBox Scheduled Security Worker Scan (Sequential, Bounded RAM)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/aegisbox/linux-edition
+ExecStart=/usr/bin/docker compose -p aegisbox -f /opt/aegisbox/linux-edition/compose.linux.yaml exec -T scanner_worker python -m talk_to_data.aegisbox.scanner_worker --once
+Nice=10
+MemoryMax=1G

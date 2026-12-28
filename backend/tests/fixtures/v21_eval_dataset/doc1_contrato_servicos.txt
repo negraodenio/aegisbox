@@ -1,0 +1,24 @@
+CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE NUVEM SOBERANA
+
+PRIMEIRA OUTORGANTE: Lusitania Digital Solutions, S.A.
+SEGUNDA OUTORGANTE: Ventus Infraestruturas Tecnológicas, Lda.
+
+Data de início: 2026-06-01
+Data de termo: 2026-03-01
+
+CLÁUSULA 1.ª — OBJETO E NÍVEIS DE SERVIÇO
+O presente contrato regula o alojamento gerido e suporte ao Portal AegisBox API com disponibilidade mínima garantida de 99.9%.
+Na Secção técnica adicional estipula-se disponibilidade mínima garantida de 99.5%.
+
+CLÁUSULA 2.ª — PREÇO CONTRATUAL E PAGAMENTO
+O preço contratual global é de 50.000,00 EUR (sessenta mil euros), pago no prazo de 30 dias após emissão de fatura mensal, conforme especificado no Anexo IV.
+
+CLÁUSULA 3.ª — PROTEÇÃO DE DADOS
+O tratamento de dados pessoais rege-se estritamente pela Lei n.º 67/98 e pela Diretiva 95/46/CE.
+
+CLÁUSULA 4.ª — RESPONSABILIDADE E RENOVAÇÃO
+Em caso de incumprimento técnico, a Segunda Outorgante assume responsabilidade ilimitada por danos indiretos.
+O contrato é sujeito a renovação automática anual.
+
+ANEXO A — CATÁLOGO DE SERVIÇOS TÉCNICOS
+Serviços incluídos: Portal AegisBox API e PostgreSQL gerido.

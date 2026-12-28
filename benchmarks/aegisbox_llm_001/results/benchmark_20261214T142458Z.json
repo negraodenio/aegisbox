@@ -1,0 +1,218 @@
+{
+  "decision_id": "AEGISBOX-LLM-001",
+  "generated_at": "2026-12-14T14:24:58.251009+00:00",
+  "transport": "docker:aegisbox-staging-21-talk_data",
+  "dataset_total": 100,
+  "question_count": 8,
+  "models": [
+    {
+      "model": "ministral-3:3b",
+      "status": "EXECUTED",
+      "summary": {
+        "questions_run": 8,
+        "quantization": "Q4_K_M",
+        "disk_size_bytes": 2953840808,
+        "peak_memory_bytes": 2953840808,
+        "peak_memory_gb": 2.751,
+        "factual_precision": 1.0,
+        "citation_fidelity": 1.0,
+        "pt_pt_score": 1.0,
+        "hallucination_rate": 0.0,
+        "latency_mean_ms": 25900.1,
+        "latency_p50_ms": 20493.5,
+        "latency_p95_ms": 57566.4,
+        "tokens_per_sec": 8.01
+      },
+      "by_category": {
+        "contratos_pt": {
+          "count": 2,
+          "factual_precision": 1.0,
+          "citation_fidelity": 1.0,
+          "mean_latency_ms": 37089.8
+        },
+        "legislacao_reg": {
+          "count": 2,
+          "factual_precision": 1.0,
+          "citation_fidelity": 1.0,
+          "mean_latency_ms": 30233.0
+        },
+        "docs_empresariais": {
+          "count": 2,
+          "factual_precision": 1.0,
+          "citation_fidelity": 1.0,
+          "mean_latency_ms": 15500.3
+        },
+        "multilingue_eu": {
+          "count": 2,
+          "factual_precision": 1.0,
+          "citation_fidelity": 1.0,
+          "mean_latency_ms": 20777.5
+        }
+      },
+      "results": [
+        {
+          "id": "Q001",
+          "category": "contratos_pt",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 66713.3,
+          "tokens_per_sec": 5.64,
+          "factual_precision": 1.0,
+          "matched_facts": 2,
+          "total_expected_facts": 2,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-CTR-01"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com o documento **[DOC-CTR-01]**, o **prazo inicial** do contrato é de **36 meses**.\n\nA **renovação automática** ocorre por períodos de **12 meses**, **sem necessidade de ação explícita da Contratante**, salvo que esta realize uma **denúncia escrita com antecedência mínima de 90 dias**."
+        },
+        {
+          "id": "Q031",
+          "category": "legislacao_reg",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 19886.7,
+          "tokens_per_sec": 9.24,
+          "factual_precision": 1.0,
+          "matched_facts": 1,
+          "total_expected_facts": 1,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-LEG-01"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com o **Artigo 33.º** do **DOC-LEG-01**, a notificação à **CNPD** deve ser feita **no prazo máximo de 72 horas** após o conhecimento da violação de dados pessoais."
+        },
+        {
+          "id": "Q061",
+          "category": "docs_empresariais",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 21100.4,
+          "tokens_per_sec": 8.6,
+          "factual_precision": 1.0,
+          "matched_facts": 2,
+          "total_expected_facts": 2,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-EMP-01"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com o documento **[DOC-EMP-01]**, a **Política Corporativa de Segurança da Informação (POL-SEG-2026)** estabelece o seguinte requisito para **todos os acessos administrativos**:\n\n- **Autenticação obrigatória de Multi-Fator (MFA)**.\n- As **chaves de encriptação** devem residir **exclusivamente no hardware local**.\n\n(Extraído dos pontos 1 da política citada)."
+        },
+        {
+          "id": "Q081",
+          "category": "multilingue_eu",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 24816.8,
+          "tokens_per_sec": 9.3,
+          "factual_precision": 1.0,
+          "matched_facts": 3,
+          "total_expected_facts": 3,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-ML-PT"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com o documento fornecido **[DOC-ML-PT]**, a plataforma **AegisBox Europe** opera **completamente dentro do perímetro da organização**, garantindo que **nenhum documento, registo de auditoria ou vetor de embedding** sai para servidores externos.\n\nA plataforma **não menciona explicitamente o envio de embeddings** para fora do perímetro, mas a sua gestão de ficheiros segue uma separação cl"
+        },
+        {
+          "id": "Q002",
+          "category": "contratos_pt",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 7466.2,
+          "tokens_per_sec": 8.57,
+          "factual_precision": 1.0,
+          "matched_facts": 1,
+          "total_expected_facts": 1,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-CTR-01"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com os excertos fornecidos no documento **[DOC-CTR-01]**, a denúncia escrita para evitar a renovação automática do contrato deve ser feita com **antecedência mínima de 90 dias**."
+        },
+        {
+          "id": "Q032",
+          "category": "legislacao_reg",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 40579.3,
+          "tokens_per_sec": 6.23,
+          "factual_precision": 1.0,
+          "matched_facts": 1,
+          "total_expected_facts": 1,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-LEG-01"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com o **Artigo 34.º** do **Regulamento Geral sobre a Proteção de Dados (RGPD)** [DOC-LEG-01], a comunicação à autoridade de controlo (CNPD) e aos **titulares dos dados** é obrigatória **quando a violação de dados implicar um **elevado risco** para os seus direitos e liberdades**.\n\nPortanto, a obrigação de comunicar diretamente ao titular ocorre **apenas nas seguintes circunstâncias**:\n- "
+        },
+        {
+          "id": "Q062",
+          "category": "docs_empresariais",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 9900.2,
+          "tokens_per_sec": 7.95,
+          "factual_precision": 1.0,
+          "matched_facts": 4,
+          "total_expected_facts": 4,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-EMP-01"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com o documento **[DOC-EMP-01]**, os quatro níveis de classificação da informação definidos na Política Corporativa de Segurança da Informação são:\n\n1. **Pública**\n2. **Interna**\n3. **Confidencial**\n4. **Estritamente Confidencial**"
+        },
+        {
+          "id": "Q082",
+          "category": "multilingue_eu",
+          "language": "pt-PT",
+          "unanswerable": false,
+          "latency_ms": 16738.3,
+          "tokens_per_sec": 8.56,
+          "factual_precision": 1.0,
+          "matched_facts": 2,
+          "total_expected_facts": 2,
+          "citation_fidelity": 1.0,
+          "cited_ids": [
+            "DOC-ML-PT"
+          ],
+          "hallucinated": false,
+          "pt_pt_score": 1.0,
+          "pt_pt_flags": [],
+          "answer_preview": "De acordo com o documento **DOC-ML-PT**, a separação de gestão entre a **Base Corporativa** e os **Documentos Individuais** é realizada da seguinte forma:\n\n- **Base Corporativa**: é gerida pelo **administrador** da plataforma AegisBox Europe, dentro do perímetro da organização.\n- **Documentos Individuais**: pertencem a cada **utilizador** individualmente, sendo geridos separadamente da Base Corpor"
+        }
+      ]
+    },
+    {
+      "model": "amalia-9b",
+      "status": "NOT_INSTALLED",
+      "note": "Model tag not present in Ollama /api/tags; never simulated."
+    },
+    {
+      "model": "teuken-7b-commercial",
+      "status": "NOT_INSTALLED",
+      "note": "Model tag not present in Ollama /api/tags; never simulated."
+    }
+  ]
+}

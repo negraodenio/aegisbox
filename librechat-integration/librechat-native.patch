@@ -1,0 +1,1619 @@
+--- a/client/index.html
++++ b/client/index.html
+@@ -3,6 +3,7 @@
+   <head>
+     <meta charset="utf-8" />
+     <base href="/" />
++    <meta name="ia-box-talk-to-data" content="native-0.2.0" />
+     <meta name="theme-color" content="#171717" />
+     <meta name="mobile-web-app-capable" content="yes" />
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+--- a/client/src/components/CompanyDocuments/CompanyDocuments.spec.tsx
++++ b/client/src/components/CompanyDocuments/CompanyDocuments.spec.tsx
+@@ -0,0 +1,225 @@
++import React from 'react';
++import { render, screen, fireEvent } from '@testing-library/react';
++import { MemoryRouter, useLocation } from 'react-router-dom';
++import CompanyDocuments from './index';
++import { SetConvoContext } from '~/Providers/SetConvoContext';
++import CompanyDocumentsEntry from './Entry';
++
++const mockNewConversation = jest.fn();
++const mockLibrary = jest.fn();
++const mockEndpoints = jest.fn();
++const mockAuth = jest.fn();
++jest.mock('~/hooks', () => ({ useAuthContext: () => mockAuth() }));
++jest.mock('~/hooks/useNewConvo', () => () => ({ newConversation: mockNewConversation }));
++jest.mock('~/data-provider', () => ({ useGetEndpointsQuery: () => mockEndpoints() }));
++jest.mock('./useLibrary', () => ({ __esModule: true, default: (id: string) => mockLibrary(id) }));
++jest.mock('~/utils', () => ({ cn: (...values: unknown[]) => values.filter(Boolean).join(' ') }));
++jest.mock('~/hooks/Nav/useDrawerViewport', () => () => false);
++jest.mock('~/components/Chat/Menus/OpenSidebar', () => () => null);
++jest.mock('librechat-data-provider', () => ({
++  EModelEndpoint: { custom: 'custom' },
++  request: { authenticatedFetch: jest.fn() },
++}));
++jest.mock('@librechat/client', () => {
++  const React = jest.requireActual('react');
++  const Button = React.forwardRef(
++    ({ asChild, children, variant: _variant, size: _size, ...props }: any, ref: any) =>
++      asChild ? (
++        React.cloneElement(children, { ...props, ref })
++      ) : (
++        <button {...props} ref={ref}>
++          {children}
++        </button>
++      ),
++  );
++  return {
++    Button,
++    Spinner: () => <span aria-hidden="true" />,
++    TooltipAnchor: ({ render }: any) => render,
++    OGDialog: ({ children }: any) => <div role="dialog">{children}</div>,
++    OGDialogContent: ({ children }: any) => <div>{children}</div>,
++    OGDialogHeader: ({ children }: any) => <div>{children}</div>,
++    OGDialogTitle: ({ children }: any) => <h2>{children}</h2>,
++  };
++});
++const mutation = () => ({
++  isLoading: false,
++  isError: false,
++  mutate: jest.fn(),
++  reset: jest.fn(),
++  variables: undefined,
++});
++const document = {
++  id: '11111111-1111-4111-8111-111111111111',
++  name: 'Contrato.txt',
++  size: 8,
++  status: 'ready',
++  created_at: '2026-01-01',
++  updated_at: '2026-01-01',
++};
++let state: any;
++
++const initializationRef = { current: false };
++
++function renderPage(path = '/company-documents') {
++  return render(
++    <SetConvoContext.Provider value={initializationRef}>
++      <MemoryRouter initialEntries={[path]}>
++        <CompanyDocuments />
++      </MemoryRouter>
++    </SetConvoContext.Provider>,
++  );
++}
++
++beforeEach(() => {
++  initializationRef.current = false;
++  mockAuth.mockReturnValue({ isAuthenticated: true, user: { id: 'user-one' } });
++  mockEndpoints.mockReturnValue({ isSuccess: true, data: { 'Talk to Data': { type: 'custom' } } });
++  state = {
++    access: { isSuccess: true, data: { can_manage: false, company_name: 'Empresa' } },
++    documents: {
++      isSuccess: true,
++      data: { documents: [document], total: 1, max_file_mb: 10 },
++      refetch: jest.fn(),
++    },
++    upload: mutation(),
++    retry: mutation(),
++    remove: mutation(),
++    download: mutation(),
++  };
++  mockLibrary.mockImplementation(() => state);
++  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
++    configurable: true,
++    value: jest.fn(),
++  });
++});
++
++describe('Native company library page', () => {
++  it('opens an official NEW conversation with the exact endpoint/model selected in template and preset', () => {
++    renderPage();
++    fireEvent.click(screen.getByRole('button', { name: 'Perguntar aos documentos' }));
++    const selection = {
++      endpoint: 'Talk to Data',
++      endpointType: 'custom',
++      model: 'cliente-dados:4b',
++    };
++    expect(mockNewConversation).toHaveBeenCalledWith({ template: selection, preset: selection });
++    expect(mockNewConversation).toHaveBeenCalledTimes(1);
++    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
++  });
++
++  it('marks the shared initialization ref before navigating from a fresh source link', () => {
++    renderPage(`/company-documents?document=${document.id}`);
++    expect(initializationRef.current).toBe(false);
++    // ChatRoute reads this same ref; a false value would initialize again with
++    // the default/general preset even after the explicit Talk to Data selection.
++    mockNewConversation.mockImplementationOnce(() => {
++      expect(initializationRef.current).toBe(true);
++    });
++    fireEvent.click(screen.getByRole('button', { name: 'Perguntar aos documentos' }));
++    expect(initializationRef.current).toBe(true);
++    expect(mockNewConversation).toHaveBeenCalledTimes(1);
++  });
++
++  it('disables the chat action with a useful message when the custom endpoint is absent', () => {
++    mockEndpoints.mockReturnValue({ isSuccess: true, data: {} });
++    renderPage();
++    expect(screen.getByRole('button', { name: 'Perguntar aos documentos' })).toBeDisabled();
++    expect(
++      screen.getByText(/não está configurado como endpoint personalizado/),
++    ).toBeInTheDocument();
++    expect(mockNewConversation).not.toHaveBeenCalled();
++    expect(initializationRef.current).toBe(false);
++  });
++
++  it('allows readers to download but never presents admin controls', () => {
++    renderPage();
++    expect(screen.queryByRole('button', { name: 'Selecionar arquivos' })).not.toBeInTheDocument();
++    expect(screen.queryByRole('button', { name: /Excluir/ })).not.toBeInTheDocument();
++    fireEvent.click(screen.getByRole('button', { name: 'Baixar Contrato.txt' }));
++    expect(state.download.mutate).toHaveBeenCalledWith(document);
++  });
++
++  it('uses only /me can_manage, not the user role, to enable management and confirms deletion', () => {
++    mockAuth.mockReturnValue({ isAuthenticated: true, user: { id: 'user-one', role: 'ADMIN' } });
++    state.access.data.can_manage = true;
++    renderPage();
++    fireEvent.click(screen.getByRole('button', { name: 'Excluir Contrato.txt' }));
++    expect(state.remove.mutate).not.toHaveBeenCalled();
++    expect(screen.getByRole('dialog')).toBeInTheDocument();
++    fireEvent.click(screen.getByRole('button', { name: 'Confirmar exclusão' }));
++    expect(state.remove.mutate).toHaveBeenCalledWith(
++      document.id,
++      expect.objectContaining({ onSuccess: expect.any(Function) }),
++    );
++  });
++
++  it('validates dropped files before invoking the upload mutation', () => {
++    state.access.data.can_manage = true;
++    renderPage();
++    const zone = screen.getByText('Enviar documentos').parentElement!;
++    fireEvent.drop(zone, { dataTransfer: { files: [new File(['bad'], 'program.exe')] } });
++    expect(state.upload.mutate).not.toHaveBeenCalled();
++    expect(screen.getByRole('alert')).toHaveTextContent('Use apenas arquivos TXT, MD ou PDF');
++    const files = [new File(['text'], 'notes.md')];
++    fireEvent.drop(zone, { dataTransfer: { files } });
++    expect(state.upload.mutate).toHaveBeenCalledWith(
++      files,
++      expect.objectContaining({ onSuccess: expect.any(Function) }),
++    );
++  });
++
++  it('accepts native source links, highlights an authorized row and never loads a document by arbitrary query id', () => {
++    renderPage(`/company-documents?document=${document.id}`);
++    const row = screen.getByText('Contrato.txt').closest('li');
++    expect(row).toHaveAttribute('data-document-id', document.id);
++    expect(row).toHaveClass('ring-2');
++    expect(row).toHaveFocus();
++    expect(mockLibrary).toHaveBeenCalledWith('user-one');
++  });
++
++  it('does not mount private data when LibreChat is logged out', () => {
++    mockAuth.mockReturnValue({ isAuthenticated: false, user: undefined });
++    renderPage();
++    expect(mockLibrary).not.toHaveBeenCalled();
++    expect(screen.queryByText('Contrato.txt')).not.toBeInTheDocument();
++  });
++
++  it.each([
++    ['queued', 'Na fila'],
++    ['processing', 'Processando'],
++    ['ready', 'Pronto para consulta'],
++    ['error', 'Erro no processamento'],
++    ['deleting', 'Excluindo'],
++  ])('renders server status %s honestly', (status, label) => {
++    state.documents.data.documents = [{ ...document, status }];
++    renderPage();
++    expect(screen.getByText(label)).toBeInTheDocument();
++  });
++});
++
++function Location() {
++  const { pathname } = useLocation();
++  return <output>{pathname}</output>;
++}
++
++describe('Left sidebar destination', () => {
++  it.each(['row', 'icon'] as const)(
++    'uses native Link navigation for %s layout and closes the mobile drawer through callback',
++    (layout) => {
++      const close = jest.fn();
++      render(
++        <MemoryRouter initialEntries={['/c/new']}>
++          <CompanyDocumentsEntry layout={layout} onNavigate={close} />
++          <Location />
++        </MemoryRouter>,
++      );
++      const link = screen.getByRole('link', { name: 'Documentos da empresa' });
++      expect(link).toHaveAttribute('href', '/company-documents');
++      fireEvent.click(link);
++      expect(screen.getByText('/company-documents')).toBeInTheDocument();
++      expect(link).toHaveAttribute('aria-current', 'page');
++      expect(close).toHaveBeenCalledTimes(1);
++    },
++  );
++});
+--- a/client/src/components/CompanyDocuments/Entry.tsx
++++ b/client/src/components/CompanyDocuments/Entry.tsx
+@@ -0,0 +1,63 @@
++import { Link, useLocation } from 'react-router-dom';
++import { Files } from 'lucide-react';
++import { Button, TooltipAnchor } from '@librechat/client';
++import { libraryCopy } from './presentation';
++
++/**
++ * Destino do router do LibreChat, não um iframe nem uma ligação a outro serviço.
++ * O mesmo componente serve o rail recolhido e as linhas do painel/drawer: mantém
++ * o foco, o tema e a identificação da página atual iguais nos três contextos.
++ */
++export default function CompanyDocumentsEntry({
++  layout = 'row',
++  onNavigate,
++}: {
++  layout?: 'row' | 'icon';
++  onNavigate?: () => void;
++}) {
++  const { pathname } = useLocation();
++  const selected = pathname === '/company-documents';
++  const row = layout === 'row';
++  const label = libraryCopy.title;
++  const button = (
++    <Button
++      asChild
++      variant="nav"
++      size={row ? 'row' : 'icon'}
++      className={row ? 'w-full shrink-0 justify-start' : 'h-9 w-9 shrink-0'}
++    >
++      <Link
++        to="/company-documents"
++        aria-label={row ? undefined : label}
++        aria-current={selected ? 'page' : undefined}
++        data-testid={`nav-company-documents-${layout}`}
++        onClick={(event) => {
++          // Só a navegação na aba atual fecha o drawer. Preservar as convenções
++          // nativas do Link para cliques com modificadores e navegação por teclado.
++          if (
++            event.button !== 0 ||
++            event.ctrlKey ||
++            event.metaKey ||
++            event.shiftKey ||
++            event.altKey
++          ) {
++            return;
++          }
++          onNavigate?.();
++        }}
++      >
++        <Files aria-hidden="true" className="text-text-primary h-5 w-5 shrink-0" />
++        {row && (
++          <span className="text-text-primary min-w-0 truncate text-sm font-medium">{label}</span>
++        )}
++      </Link>
++    </Button>
++  );
++  // aria-current identifica um destino; aria-pressed seria inválido num Link.
++  // O contêiner realça a página com a mesma superfície sem restilizar o Button.
++  return (
++    <div className={selected ? 'bg-surface-nav-selected rounded-lg' : 'rounded-lg'}>
++      {row ? button : <TooltipAnchor side="right" description={label} render={button} />}
++    </div>
++  );
++}
+--- a/client/src/components/CompanyDocuments/api.spec.ts
++++ b/client/src/components/CompanyDocuments/api.spec.ts
+@@ -0,0 +1,130 @@
++import { request, EModelEndpoint } from 'librechat-data-provider';
++import type { TEndpointsConfig } from 'librechat-data-provider';
++import {
++  companyApi,
++  CompanyApiError,
++  companyConversationOptions,
++  COMPANY_ENDPOINT,
++  COMPANY_MODEL,
++  needsPolling,
++  validateFiles,
++} from './api';
++import { documentStatus, libraryError } from './presentation';
++
++jest.mock('librechat-data-provider', () => ({
++  request: { authenticatedFetch: jest.fn() },
++  EModelEndpoint: { custom: 'custom' },
++}));
++const fetchMock = request.authenticatedFetch as jest.Mock;
++const jsonResponse = (body: unknown) => ({ ok: true, json: async () => body });
++
++describe('Company documents API', () => {
++  it('uses the existing authenticated same-origin transport and uncached GETs', async () => {
++    fetchMock.mockResolvedValue(jsonResponse({ can_manage: false }));
++    await companyApi.me();
++    await companyApi.documents();
++    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/company-data/me', {
++      signal: undefined,
++      cache: 'no-store',
++    });
++    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/company-data/documents', {
++      signal: undefined,
++      cache: 'no-store',
++    });
++  });
++
++  it('sends repeated multipart files and mutation marker without a manual content-type or token', async () => {
++    fetchMock.mockResolvedValue(jsonResponse({ documents: [], duplicates: [] }));
++    const files = [new File(['one'], 'a.txt'), new File(['two'], 'b.md')];
++    const controller = new AbortController();
++    await companyApi.upload(files, controller.signal);
++    const [url, options] = fetchMock.mock.calls[0];
++    expect(url).toBe('/api/company-data/documents');
++    expect(options.method).toBe('POST');
++    expect(options.headers).toEqual({ 'X-TTD-Client': 'library' });
++    expect(options.body.getAll('files')).toEqual(files);
++    expect(options.signal).toBe(controller.signal);
++  });
++
++  it('handles empty DELETE responses and encodes document identifiers', async () => {
++    fetchMock.mockResolvedValue({ ok: true });
++    const signal = new AbortController().signal;
++    await companyApi.remove('a/b', signal);
++    await companyApi.retry('a/b', signal);
++    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/company-data/documents/a%2Fb', {
++      method: 'DELETE',
++      headers: { 'X-TTD-Client': 'library' },
++      signal,
++    });
++    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/company-data/documents/a%2Fb/retry', {
++      method: 'POST',
++      headers: { 'X-TTD-Client': 'library' },
++      signal,
++    });
++  });
++
++  it('downloads a blob through authenticatedFetch instead of an unauthenticated link', async () => {
++    const blob = new Blob(['document']);
++    fetchMock.mockResolvedValue({ ok: true, blob: async () => blob });
++    const signal = new AbortController().signal;
++    expect(await companyApi.download('id', signal)).toBe(blob);
++    expect(fetchMock).toHaveBeenCalledWith('/api/company-data/documents/id/download', { signal });
++  });
++
++  it('rejects results from a transport that ignores cancellation', async () => {
++    const controller = new AbortController();
++    fetchMock.mockImplementation(async () => {
++      controller.abort();
++      return jsonResponse({ documents: [{ name: 'private' }] });
++    });
++    await expect(companyApi.documents(controller.signal)).rejects.toMatchObject({
++      name: 'AbortError',
++    });
++  });
++
++  it('reports safe status errors without exposing the server response body', async () => {
++    fetchMock.mockResolvedValue({ ok: false, status: 403 });
++    await expect(companyApi.me()).rejects.toEqual(new CompanyApiError(403));
++    expect(libraryError(new CompanyApiError(403))).toContain('permissão');
++  });
++});
++
++describe('Company document validation and lifecycle', () => {
++  it('enforces at most 10 nonempty TXT/MD/text-PDF files, each at most 10 MB', () => {
++    const text = new File(['text'], 'notes.TXT');
++    expect(validateFiles([text, new File(['%PDF text'], 'doc.pdf')])).toBeNull();
++    expect(validateFiles([])).toBe('count');
++    expect(validateFiles(Array(11).fill(text))).toBe('count');
++    expect(validateFiles([new File(['bad'], 'doc.exe')])).toBe('type');
++    expect(validateFiles([new File([], 'empty.md')])).toBe('size');
++    const large = new File(['text'], 'large.pdf');
++    Object.defineProperty(large, 'size', { configurable: true, value: 10 * 1024 * 1024 });
++    expect(validateFiles([large], 20)).toBeNull();
++    expect(validateFiles([large], 5)).toBe('size');
++    Object.defineProperty(large, 'size', { value: 10 * 1024 * 1024 + 1 });
++    expect(validateFiles([large], 20)).toBe('size');
++  });
++
++  it.each(['queued', 'processing', 'deleting'])('polls real %s work', (status) => {
++    expect(needsPolling({ documents: [{ status }] } as never)).toBe(true);
++    expect(documentStatus(status).busy).toBe(true);
++  });
++
++  it.each(['ready', 'error', 'unknown'])('does not poll completed/unknown state %s', (status) => {
++    expect(needsPolling({ documents: [{ status }] } as never)).toBe(false);
++    expect(documentStatus(status).busy).toBe(false);
++  });
++});
++
++describe('Official LibreChat new conversation selection', () => {
++  it('requires the configured custom endpoint and passes model in template and preset, never URL parameters', () => {
++    expect(companyConversationOptions()).toBeNull();
++    expect(companyConversationOptions({ [COMPANY_ENDPOINT]: {} } as TEndpointsConfig)).toBeNull();
++    const configured = { [COMPANY_ENDPOINT]: { type: EModelEndpoint.custom } } as TEndpointsConfig;
++    const options = companyConversationOptions(configured);
++    const selection = { endpoint: 'Talk to Data', endpointType: 'custom', model: COMPANY_MODEL };
++    expect(options).toEqual({ template: selection, preset: selection });
++    // An explicit 'new' template id would make useNewConvo discard parametric fields.
++    expect(options?.template).not.toHaveProperty('conversationId');
++  });
++});
+--- a/client/src/components/CompanyDocuments/api.ts
++++ b/client/src/components/CompanyDocuments/api.ts
+@@ -0,0 +1,167 @@
++import { request, EModelEndpoint } from 'librechat-data-provider';
++import type { TEndpointsConfig } from 'librechat-data-provider';
++
++export interface CompanyDocument {
++  id: string;
++  name: string;
++  size: number;
++  status: string;
++  error?: string | null;
++  created_at: string;
++  updated_at: string;
++}
++
++export interface CompanyAccess {
++  user: { id?: string; role?: string; name?: string };
++  can_manage: boolean;
++  company_name: string;
++  chat_url: string;
++}
++
++export interface DocumentsResponse {
++  documents: CompanyDocument[];
++  total: number;
++  max_file_mb: number;
++}
++
++export interface UploadResponse {
++  documents: CompanyDocument[];
++  duplicates: Array<string | { id?: string; name?: string }> | number;
++}
++
++export const COMPANY_ENDPOINT = 'Talk to Data';
++export const COMPANY_MODEL = 'cliente-dados:4b';
++export const MAX_UPLOAD_FILES = 10;
++export const MAX_UPLOAD_MB = 10;
++
++/**
++ * Esta API é uma extensão privada do cliente, não um segundo sistema de login.
++ * O transporte do LibreChat acrescenta o bearer atual e renova a sessão quando
++ * necessário; nunca lemos, copiamos ou persistimos credenciais nesta funcionalidade.
++ * Mantemos o contrato local porque a integração não altera os pacotes partilhados.
++ */
++const API_ROOT = '/api/company-data';
++
++/** Apenas códigos HTTP chegam à UI: mensagens técnicas podem conter dados do documento. */
++export class CompanyApiError extends Error {
++  constructor(public readonly status: number) {
++    super('Company documents request failed');
++    this.name = 'CompanyApiError';
++  }
++}
++
++async function response(path: string, options: RequestInit = {}): Promise<Response> {
++  const result = await request.authenticatedFetch(`${API_ROOT}${path}`, options);
++  // A renovação da sessão pode terminar depois do unmount. Mesmo que um transporte
++  // ignore o cancelamento, não aceitamos o resultado de uma operação já cancelada.
++  options.signal?.throwIfAborted();
++  if (!result.ok) {
++    throw new CompanyApiError(result.status);
++  }
++  return result;
++}
++
++async function json<T>(path: string, options: RequestInit = {}): Promise<T> {
++  const result = await response(path, options);
++  const data: T = await result.json();
++  options.signal?.throwIfAborted();
++  return data;
++}
++
++const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`;
++const mutationHeaders = { 'X-TTD-Client': 'library' };
++
++export const companyApi = {
++  me: (signal?: AbortSignal) => json<CompanyAccess>('/me', { signal, cache: 'no-store' }),
++  documents: (signal?: AbortSignal) =>
++    json<DocumentsResponse>('/documents', { signal, cache: 'no-store' }),
++  upload: (files: File[], signal: AbortSignal) => {
++    const body = new FormData();
++    files.forEach((file) => body.append('files', file));
++    // O browser tem de gerar o boundary multipart; não fixar Content-Type.
++    return json<UploadResponse>('/documents', {
++      method: 'POST',
++      headers: mutationHeaders,
++      body,
++      signal,
++    });
++  },
++  retry: async (id: string, signal: AbortSignal) => {
++    await response(`${documentPath(id)}/retry`, {
++      method: 'POST',
++      headers: mutationHeaders,
++      signal,
++    });
++  },
++  remove: async (id: string, signal: AbortSignal) => {
++    // DELETE pode responder sem corpo (204); não tentar descodificar JSON.
++    await response(documentPath(id), { method: 'DELETE', headers: mutationHeaders, signal });
++  },
++  download: async (id: string, signal: AbortSignal) => {
++    const result = await response(`${documentPath(id)}/download`, { signal });
++    const blob = await result.blob();
++    signal.throwIfAborted();
++    return blob;
++  },
++};
++
++/** Chaves com identidade: nunca reutilizar a biblioteca ou permissões de outro utilizador. */
++export const companyKeys = {
++  all: (userId: string) => ['company-documents', userId] as const,
++  me: (userId: string) => [...companyKeys.all(userId), 'me'] as const,
++  documents: (userId: string) => [...companyKeys.all(userId), 'documents'] as const,
++};
++
++/** Só os trabalhos ainda em curso justificam polling. Erros exigem intervenção explícita. */
++export function needsPolling(data?: DocumentsResponse): boolean {
++  return !!data?.documents.some((document) =>
++    [
++      'queued',
++      'queue',
++      'pending',
++      'uploaded',
++      'processing',
++      'indexing',
++      'retrying',
++      'deleting',
++    ].includes(document.status),
++  );
++}
++
++/** Validar o lote inteiro antes do POST evita uploads parciais pouco claros. */
++export function validateFiles(
++  files: File[],
++  maxFileMB = MAX_UPLOAD_MB,
++): 'count' | 'type' | 'size' | null {
++  if (!files.length || files.length > MAX_UPLOAD_FILES) {
++    return 'count';
++  }
++  if (files.some((file) => !/\.(txt|md|pdf)$/i.test(file.name))) {
++    return 'type';
++  }
++  const limit = Math.min(MAX_UPLOAD_MB, maxFileMB) * 1024 * 1024;
++  if (files.some((file) => file.size > limit || file.size === 0)) {
++    return 'size';
++  }
++  // PDFs digitalizados são rejeitados pelo processador do servidor, que verifica
++  // a existência de texto extraível. A extensão no cliente não comprova o conteúdo.
++  return null;
++}
++
++/** Um preset explícito impede preferências anteriores/model specs de trocar este destino. */
++export function companyConversationOptions(endpoints?: TEndpointsConfig) {
++  if (
++    !endpoints?.[COMPANY_ENDPOINT] ||
++    endpoints[COMPANY_ENDPOINT].type !== EModelEndpoint.custom
++  ) {
++    return null;
++  }
++  const selection = {
++    endpoint: COMPANY_ENDPOINT,
++    endpointType: EModelEndpoint.custom,
++    model: COMPANY_MODEL,
++  };
++  // Não incluir conversationId no template: useNewConvo reduz os templates de
++  // endpoints paramétricos com id "new" e poderia descartar o modelo escolhido.
++  return { template: selection, preset: selection };
++}
+--- a/client/src/components/CompanyDocuments/downloadFailure.spec.tsx
++++ b/client/src/components/CompanyDocuments/downloadFailure.spec.tsx
+@@ -0,0 +1,57 @@
++import { act, renderHook, waitFor } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import type { ReactNode } from 'react';
++import { request } from 'librechat-data-provider';
++import useLibrary from './useLibrary';
++
++jest.mock('librechat-data-provider', () => ({
++  request: { authenticatedFetch: jest.fn() },
++  EModelEndpoint: { custom: 'custom' },
++}));
++
++it('cleans the anchor, timer and object URL if the browser rejects a download click', async () => {
++  const client = new QueryClient({
++    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
++    logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() },
++  });
++  const fetchMock = request.authenticatedFetch as jest.Mock;
++  fetchMock.mockResolvedValue({
++    ok: true,
++    json: async () => ({ can_manage: false, documents: [] }),
++  });
++  const wrapper = ({ children }: { children: ReactNode }) => (
++    <QueryClientProvider client={client}>{children}</QueryClientProvider>
++  );
++  const { result, unmount } = renderHook(() => useLibrary('user-one'), { wrapper });
++  await waitFor(() => expect(result.current.access.isSuccess).toBe(true));
++  const revoke = jest.fn();
++  Object.defineProperty(URL, 'createObjectURL', {
++    configurable: true,
++    value: () => 'blob:private',
++  });
++  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke });
++  jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {
++    throw new Error('Browser rejected download');
++  });
++  fetchMock.mockResolvedValue({ ok: true, blob: async () => new Blob(['secret']) });
++  let failure: unknown;
++  await act(async () => {
++    try {
++      await result.current.download.mutateAsync({
++        id: 'one',
++        name: 'private.txt',
++        size: 6,
++        status: 'ready',
++        created_at: '',
++        updated_at: '',
++      });
++    } catch (error) {
++      failure = error;
++    }
++  });
++  expect(failure).toBeInstanceOf(Error);
++  expect(revoke).toHaveBeenCalledWith('blob:private');
++  expect(document.querySelector('a[download]')).toBeNull();
++  unmount();
++  expect(revoke).toHaveBeenCalledTimes(1);
++});
+--- a/client/src/components/CompanyDocuments/index.tsx
++++ b/client/src/components/CompanyDocuments/index.tsx
+@@ -0,0 +1,475 @@
++import { useEffect, useRef, useState } from 'react';
++import { useSearchParams } from 'react-router-dom';
++import { Download, Files, MessageSquare, RefreshCw, Trash2, Upload } from 'lucide-react';
++import {
++  Button,
++  Spinner,
++  OGDialog,
++  OGDialogContent,
++  OGDialogHeader,
++  OGDialogTitle,
++} from '@librechat/client';
++import type { CompanyDocument } from './api';
++import { useAuthContext } from '~/hooks';
++import useNewConvo from '~/hooks/useNewConvo';
++import { useGetEndpointsQuery } from '~/data-provider';
++import OpenSidebar from '~/components/Chat/Menus/OpenSidebar';
++import { useSetConvoContext } from '~/Providers/SetConvoContext';
++import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
++import { cn } from '~/utils';
++import { companyConversationOptions, MAX_UPLOAD_FILES, MAX_UPLOAD_MB, validateFiles } from './api';
++import { documentStatus, fileSize, libraryCopy, libraryError, updatedDate } from './presentation';
++import useLibrary from './useLibrary';
++
++/** Root já exige autenticação. A key também isola estado local quando a conta muda. */
++export default function CompanyDocuments() {
++  const { user, isAuthenticated } = useAuthContext();
++  if (!isAuthenticated || !user?.id) {
++    return null;
++  }
++  return <CompanyLibrary key={user.id} userId={user.id} />;
++}
++
++export function CompanyLibrary({ userId }: { userId: string }) {
++  const library = useLibrary(userId);
++  const endpoints = useGetEndpointsQuery();
++  const { newConversation } = useNewConvo();
++  const hasSetConversation = useSetConvoContext();
++  const isSmallScreen = useDrawerViewport();
++  const [params] = useSearchParams();
++  const selectedId = params.get('document');
++  const selectedRow = useRef<HTMLLIElement>(null);
++  const fileInput = useRef<HTMLInputElement>(null);
++  const deleteTrigger = useRef<HTMLButtonElement>(null);
++  const [deleteDocument, setDeleteDocument] = useState<CompanyDocument | null>(null);
++  const [notice, setNotice] = useState('');
++  const [validationError, setValidationError] = useState('');
++  const [dragging, setDragging] = useState(false);
++  const { access, documents, upload, retry, remove, download } = library;
++  const canManage = access.isSuccess && access.data.can_manage === true;
++  const rows = documents.data?.documents ?? [];
++  const maxFileMB = Math.min(MAX_UPLOAD_MB, documents.data?.max_file_mb ?? MAX_UPLOAD_MB);
++  const conversationOptions = companyConversationOptions(endpoints.data);
++  const canAsk = access.isSuccess && endpoints.isSuccess && !!conversationOptions;
++  const mutationError = [upload, retry, remove, download].find(
++    (mutation) => mutation.isError,
++  )?.error;
++  const pendingDeleteId = remove.isLoading ? remove.variables : undefined;
++  let chatUnavailable =
++    'O endpoint “Talk to Data” não está configurado como endpoint personalizado. Peça ao administrador para habilitá-lo com o modelo “cliente-dados:4b”.';
++  if (endpoints.isError) {
++    chatUnavailable =
++      'Não foi possível verificar o chat. Atualize a configuração e tente novamente.';
++  } else if (!endpoints.isSuccess || access.isLoading) {
++    chatUnavailable = 'Verificando o acesso e a configuração do chat…';
++  } else if (!access.isSuccess) {
++    chatUnavailable = 'O chat da biblioteca ficará disponível após validar seu acesso.';
++  }
++
++  // Links de fontes apontam para a mesma rota. Só realçam registros que a API
++  // autoriza; o parâmetro não permite buscar um documento fora desta biblioteca.
++  const selectedExists = rows.some((document) => document.id === selectedId);
++  useEffect(() => {
++    if (selectedExists) {
++      selectedRow.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
++      selectedRow.current?.focus({ preventScroll: true });
++    }
++  }, [selectedId, selectedExists]);
++
++  useEffect(() => {
++    if (!canManage) {
++      setDeleteDocument(null);
++      setDragging(false);
++    }
++  }, [canManage]);
++
++  const resetMutationErrors = () => {
++    // Resetar uma operação em curso esconderia o estado «Excluindo/Enviando» e
++    // permitiria um segundo clique. Limpar apenas os erros já concluídos.
++    [upload, retry, remove, download].forEach((mutation) => {
++      if (mutation.isError) {
++        mutation.reset();
++      }
++    });
++  };
++
++  const uploadFiles = (files: File[]) => {
++    if (!canManage || upload.isLoading) {
++      return;
++    }
++    setNotice('');
++    const invalid = validateFiles(files, maxFileMB);
++    const messages = {
++      count: `Selecione de 1 a ${MAX_UPLOAD_FILES} arquivos por envio.`,
++      type: 'Use apenas arquivos TXT, MD ou PDF com texto selecionável.',
++      size: `Cada arquivo deve ter conteúdo e no máximo ${maxFileMB} MB.`,
++    };
++    setValidationError(invalid ? messages[invalid] : '');
++    if (invalid) {
++      return;
++    }
++    resetMutationErrors();
++    // Callbacks do observer não são executados depois do unmount; o hook também
++    // aborta o transporte e descarta resultados se a sessão/página terminar.
++    upload.mutate(files, {
++      onSuccess: (result) => {
++        const duplicateCount = Array.isArray(result.duplicates)
++          ? result.duplicates.length
++          : (result.duplicates ?? 0);
++        setNotice(
++          `${result.documents.length} documento(s) recebido(s).` +
++            (duplicateCount ? ` ${duplicateCount} duplicado(s) ignorado(s).` : '') +
++            ' Acompanhe o processamento na lista.',
++        );
++      },
++    });
++  };
++
++  const askDocuments = () => {
++    // Verificar novamente no clique. O chat oficial gere draft, anexos, estado e
++    // navegação; não montamos outro composer nem inventamos parâmetros de URL.
++    const options = companyConversationOptions(endpoints.data);
++    if (!canAsk || !options) {
++      return;
++    }
++    // Ao entrar diretamente na biblioteca, ChatRoute ainda não foi montado.
++    // Marcar a seleção explícita antes de navegar impede uma segunda criação
++    // de conversa que substituiria Talk to Data pelo preset geral do utilizador.
++    const previouslyInitialized = hasSetConversation.current;
++    hasSetConversation.current = true;
++    try {
++      newConversation(options);
++    } catch (error) {
++      hasSetConversation.current = previouslyInitialized;
++      throw error;
++    }
++  };
++
++  return (
++    <section
++      aria-labelledby="company-documents-title"
++      className="bg-surface-primary text-text-primary flex h-full w-full flex-col overflow-hidden"
++    >
++      <header className="border-border-light flex shrink-0 items-center gap-3 border-b px-4 py-3 sm:px-6">
++        {isSmallScreen && <OpenSidebar testId="company-documents-open-sidebar" />}
++        <Files className="size-5 shrink-0" aria-hidden="true" />
++        <div className="min-w-0 flex-1">
++          <h1 id="company-documents-title" className="text-lg font-semibold">
++            {libraryCopy.title}
++          </h1>
++          {access.data?.company_name && (
++            <p className="text-text-secondary truncate text-sm">{access.data.company_name}</p>
++          )}
++        </div>
++      </header>
++      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
++        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
++          <div className="flex flex-wrap items-start justify-between gap-3">
++            <p className="text-text-secondary max-w-xl text-sm">{libraryCopy.intro}</p>
++            <Button
++              onClick={askDocuments}
++              disabled={!canAsk}
++              aria-describedby={!canAsk ? 'company-chat-unavailable' : undefined}
++            >
++              <MessageSquare className="size-4" aria-hidden="true" />
++              {libraryCopy.ask}
++            </Button>
++          </div>
++          {!canAsk && (
++            <p id="company-chat-unavailable" className="text-text-secondary text-sm">
++              {chatUnavailable}
++              {endpoints.isError && (
++                <Button variant="link" onClick={() => void endpoints.refetch()}>
++                  {libraryCopy.tryAgain}
++                </Button>
++              )}
++            </p>
++          )}
++          {access.isLoading && (
++            <p role="status" className="flex items-center gap-2 text-sm">
++              <Spinner className="size-4" />
++              {libraryCopy.loadingAccess}
++            </p>
++          )}
++          {access.isError && (
++            <div role="alert" className="text-text-destructive text-sm">
++              <p>{libraryError(access.error)}</p>
++              <Button variant="outline" className="mt-2" onClick={() => void access.refetch()}>
++                {libraryCopy.tryAgain}
++              </Button>
++            </div>
++          )}
++          {access.isSuccess && (
++            <>
++              {!canManage && <p className="text-text-secondary text-sm">{libraryCopy.reader}</p>}
++              {canManage && (
++                <div
++                  className={cn(
++                    'border-border-medium rounded-xl border border-dashed p-5',
++                    dragging && 'bg-surface-hover',
++                  )}
++                  onDragOver={(event) => {
++                    event.preventDefault();
++                    if (!upload.isLoading) {
++                      event.dataTransfer.dropEffect = 'copy';
++                      setDragging(true);
++                    }
++                  }}
++                  onDragLeave={(event) => {
++                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
++                      setDragging(false);
++                    }
++                  }}
++                  onDrop={(event) => {
++                    event.preventDefault();
++                    setDragging(false);
++                    uploadFiles(Array.from(event.dataTransfer.files));
++                  }}
++                  aria-busy={upload.isLoading}
++                >
++                  <h2 className="font-medium">{libraryCopy.uploadTitle}</h2>
++                  <p id="company-upload-help" className="text-text-secondary mt-1 text-sm">
++                    {libraryCopy.uploadHelp(MAX_UPLOAD_FILES, maxFileMB)}
++                  </p>
++                  <input
++                    ref={fileInput}
++                    type="file"
++                    multiple
++                    accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf"
++                    className="sr-only"
++                    tabIndex={-1}
++                    aria-label="Selecionar documentos"
++                    aria-describedby="company-upload-help"
++                    disabled={upload.isLoading}
++                    onChange={(event) => {
++                      uploadFiles(Array.from(event.target.files ?? []));
++                      event.target.value = '';
++                    }}
++                  />
++                  <Button
++                    variant="outline"
++                    className="mt-3"
++                    disabled={upload.isLoading}
++                    onClick={() => fileInput.current?.click()}
++                  >
++                    {upload.isLoading ? (
++                      <Spinner className="size-4" />
++                    ) : (
++                      <Upload className="size-4" aria-hidden="true" />
++                    )}
++                    {upload.isLoading ? 'Enviando arquivos…' : 'Selecionar arquivos'}
++                  </Button>
++                </div>
++              )}
++              {validationError && (
++                <p role="alert" className="text-text-destructive text-sm">
++                  {validationError}
++                </p>
++              )}
++              {mutationError && (
++                <p role="alert" className="text-text-destructive text-sm">
++                  {libraryError(mutationError)}
++                </p>
++              )}
++              {notice && (
++                <p role="status" className="text-sm">
++                  {notice}
++                </p>
++              )}
++              <div className="flex items-center justify-between gap-3">
++                <h2 className="font-semibold">
++                  {libraryCopy.files}{' '}
++                  {documents.data && (
++                    <span className="text-text-secondary font-normal">
++                      ({documents.data.total})
++                    </span>
++                  )}
++                </h2>
++                <Button
++                  variant="outline"
++                  size="sm"
++                  disabled={documents.isFetching}
++                  onClick={() => void documents.refetch()}
++                >
++                  {documents.isFetching ? (
++                    <Spinner className="size-4" />
++                  ) : (
++                    <RefreshCw className="size-4" aria-hidden="true" />
++                  )}
++                  {libraryCopy.refresh}
++                </Button>
++              </div>
++              {documents.isLoading && (
++                <p role="status" className="flex items-center gap-2 text-sm">
++                  <Spinner className="size-4" />
++                  {libraryCopy.loadingDocuments}
++                </p>
++              )}
++              {documents.isError && (
++                <p role="alert" className="text-text-destructive text-sm">
++                  {libraryError(documents.error)}
++                </p>
++              )}
++              {selectedId && documents.isSuccess && !selectedExists && (
++                <p role="status" className="text-text-secondary text-sm">
++                  {libraryCopy.missingSource}
++                </p>
++              )}
++              {documents.isSuccess && rows.length === 0 && (
++                <div className="border-border-light rounded-xl border p-6">
++                  <p className="font-medium">{libraryCopy.empty}</p>
++                  <p className="text-text-secondary mt-1 text-sm">
++                    {canManage
++                      ? 'Envie o primeiro arquivo para começar a consultar os documentos da empresa.'
++                      : 'Um administrador ainda precisa adicionar os documentos da empresa.'}
++                  </p>
++                </div>
++              )}
++              {rows.length > 0 && (
++                <ul
++                  aria-label="Documentos compartilhados"
++                  className="border-border-light divide-border-light divide-y rounded-xl border"
++                >
++                  {rows.map((document) => {
++                    const deleting =
++                      document.status === 'deleting' || pendingDeleteId === document.id;
++                    const status = documentStatus(deleting ? 'deleting' : document.status);
++                    const selected = document.id === selectedId;
++                    return (
++                      <li
++                        key={document.id}
++                        ref={selected ? selectedRow : undefined}
++                        tabIndex={selected ? -1 : undefined}
++                        data-document-id={document.id}
++                        className={cn(
++                          'flex flex-wrap items-center gap-3 p-4',
++                          selected &&
++                            'bg-surface-hover ring-focus-control rounded-xl ring-2 ring-inset',
++                        )}
++                      >
++                        <Files className="text-text-secondary size-5 shrink-0" aria-hidden="true" />
++                        <div className="min-w-0 flex-1 basis-44">
++                          <h3 className="font-medium break-words">{document.name}</h3>
++                          <p className="text-text-secondary mt-1 text-xs">
++                            {libraryCopy.metadata(
++                              fileSize(document.size),
++                              updatedDate(document.updated_at || document.created_at),
++                            )}
++                          </p>
++                          <p
++                            className={cn(
++                              'mt-1 flex items-center gap-2 text-sm',
++                              status.error ? 'text-text-destructive' : 'text-text-secondary',
++                            )}
++                          >
++                            {status.busy && <Spinner className="size-3" />}
++                            {status.label}
++                          </p>
++                          {status.error && document.error && (
++                            <p className="text-text-destructive mt-1 text-sm break-words">
++                              {document.error}
++                            </p>
++                          )}
++                        </div>
++                        <div className="flex flex-wrap gap-2">
++                          <Button
++                            variant="outline"
++                            size="sm"
++                            aria-label={`Baixar ${document.name}`}
++                            disabled={deleting || download.isLoading}
++                            onClick={() => {
++                              resetMutationErrors();
++                              download.mutate(document);
++                            }}
++                          >
++                            <Download className="size-4" aria-hidden="true" />
++                            {libraryCopy.download}
++                          </Button>
++                          {canManage && status.error && (
++                            <Button
++                              variant="outline"
++                              size="sm"
++                              aria-label={`Reprocessar ${document.name}`}
++                              disabled={retry.isLoading || deleting}
++                              onClick={() => {
++                                resetMutationErrors();
++                                retry.mutate(document.id);
++                              }}
++                            >
++                              <RefreshCw className="size-4" aria-hidden="true" />
++                              {libraryCopy.retry}
++                            </Button>
++                          )}
++                          {canManage && (
++                            <Button
++                              variant="destructive-soft"
++                              size="sm"
++                              aria-label={`Excluir ${document.name}`}
++                              disabled={deleting || remove.isLoading}
++                              onClick={(event) => {
++                                deleteTrigger.current = event.currentTarget;
++                                remove.reset();
++                                setDeleteDocument(document);
++                              }}
++                            >
++                              <Trash2 className="size-4" aria-hidden="true" />
++                              {deleting ? 'Excluindo…' : 'Excluir'}
++                            </Button>
++                          )}
++                        </div>
++                      </li>
++                    );
++                  })}
++                </ul>
++              )}
++            </>
++          )}
++        </div>
++      </div>
++      {canManage && deleteDocument && (
++        <OGDialog
++          open
++          onOpenChange={(open) => {
++            if (!open && !remove.isLoading) {
++              setDeleteDocument(null);
++            }
++          }}
++          triggerRef={deleteTrigger}
++        >
++          <OGDialogContent className="w-11/12 max-w-md" showCloseButton={false}>
++            <OGDialogHeader>
++              <OGDialogTitle>{libraryCopy.deleteQuestion}</OGDialogTitle>
++            </OGDialogHeader>
++            <p className="text-text-secondary text-sm break-words">
++              {libraryCopy.deleteHelp(deleteDocument.name)}
++            </p>
++            {remove.isError && (
++              <p role="alert" className="text-text-destructive text-sm">
++                {libraryError(remove.error)}
++              </p>
++            )}
++            <div className="flex justify-end gap-3 pt-4">
++              <Button
++                variant="outline"
++                disabled={remove.isLoading}
++                onClick={() => setDeleteDocument(null)}
++              >
++                {libraryCopy.cancel}
++              </Button>
++              <Button
++                variant="destructive"
++                disabled={remove.isLoading}
++                onClick={() => {
++                  remove.mutate(deleteDocument.id, { onSuccess: () => setDeleteDocument(null) });
++                }}
++              >
++                {remove.isLoading && <Spinner className="size-4" />}
++                {remove.isLoading ? 'Excluindo…' : 'Confirmar exclusão'}
++              </Button>
++            </div>
++          </OGDialogContent>
++        </OGDialog>
++      )}
++    </section>
++  );
++}
+--- a/client/src/components/CompanyDocuments/presentation.ts
++++ b/client/src/components/CompanyDocuments/presentation.ts
+@@ -0,0 +1,85 @@
++import { CompanyApiError } from './api';
++
++/** Estados vêm do servidor; não inferimos «pronto» de um upload que terminou. */
++export function documentStatus(status: string) {
++  switch (status) {
++    case 'queued':
++    case 'queue':
++    case 'pending':
++    case 'uploaded':
++      return { label: 'Na fila', busy: true, error: false };
++    case 'processing':
++    case 'indexing':
++    case 'retrying':
++      return { label: 'Processando', busy: true, error: false };
++    case 'ready':
++      return { label: 'Pronto para consulta', busy: false, error: false };
++    case 'error':
++      return { label: 'Erro no processamento', busy: false, error: true };
++    case 'deleting':
++      return { label: 'Excluindo', busy: true, error: false };
++    default:
++      return { label: 'Estado indisponível', busy: false, error: false };
++  }
++}
++
++export function libraryError(error: unknown) {
++  if (error instanceof CompanyApiError) {
++    switch (error.status) {
++      case 401:
++        return 'Sua sessão expirou. Entre novamente pelo LibreChat.';
++      case 403:
++        return 'Você não tem permissão para esta ação. As permissões serão atualizadas.';
++      case 404:
++        return 'O documento ou a biblioteca não está disponível. Atualize a lista.';
++      case 413:
++        return 'O arquivo excede o limite de tamanho permitido.';
++      case 415:
++      case 422:
++        return 'Formato ou conteúdo inválido. Use TXT, MD ou PDF com texto selecionável.';
++      case 429:
++        return 'Muitas solicitações. Aguarde um momento e tente novamente.';
++    }
++  }
++  return 'Não foi possível concluir a solicitação. Verifique sua conexão e tente novamente.';
++}
++
++export function fileSize(bytes: number) {
++  return bytes < 1024 * 1024
++    ? `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(bytes / 1024)} KB`
++    : `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(bytes / (1024 * 1024))} MB`;
++}
++
++export function updatedDate(value: string) {
++  const date = new Date(value);
++  return Number.isNaN(date.getTime())
++    ? 'Data indisponível'
++    : new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date);
++}
++
++/** Vocabulário da integração em português, partilhado pela página e pela entrada. */
++export const libraryCopy = {
++  title: 'Documentos da empresa',
++  intro:
++    'Consulte os arquivos compartilhados da empresa. As perguntas e respostas continuam no chat do LibreChat.',
++  ask: 'Perguntar aos documentos',
++  tryAgain: 'Tentar novamente',
++  loadingAccess: 'Carregando acesso à biblioteca…',
++  reader:
++    'Você pode consultar e baixar os documentos. Apenas administradores podem enviar, reprocessar ou excluir arquivos.',
++  uploadTitle: 'Enviar documentos',
++  uploadHelp: (files: number, maxMB: number) =>
++    `Arraste arquivos aqui ou selecione até ${files} arquivos TXT, MD ou PDF, com no máximo ${maxMB} MB cada. PDFs devem conter texto selecionável; imagens digitalizadas não são aceitas.`,
++  files: 'Arquivos',
++  refresh: 'Atualizar',
++  loadingDocuments: 'Carregando documentos…',
++  missingSource: 'O documento desta fonte não está disponível na biblioteca atual.',
++  empty: 'Nenhum documento disponível',
++  metadata: (size: string, date: string) => `${size} · Atualizado em ${date}`,
++  download: 'Baixar',
++  retry: 'Reprocessar',
++  deleteQuestion: 'Excluir documento?',
++  deleteHelp: (name: string) =>
++    `O arquivo “${name}” será removido da biblioteca e deixará de ser usado em novas consultas. Esta ação não pode ser desfeita.`,
++  cancel: 'Cancelar',
++};
+--- a/client/src/components/CompanyDocuments/useLibrary.spec.tsx
++++ b/client/src/components/CompanyDocuments/useLibrary.spec.tsx
+@@ -0,0 +1,128 @@
++import { renderHook, waitFor, act } from '@testing-library/react';
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
++import type { ReactNode } from 'react';
++import { request } from 'librechat-data-provider';
++import { CompanyApiError, companyKeys } from './api';
++import useLibrary from './useLibrary';
++
++jest.mock('librechat-data-provider', () => ({
++  request: { authenticatedFetch: jest.fn() },
++  EModelEndpoint: { custom: 'custom' },
++}));
++const fetchMock = request.authenticatedFetch as jest.Mock;
++const document = {
++  id: 'one',
++  name: 'private.txt',
++  size: 8,
++  status: 'ready',
++  created_at: '',
++  updated_at: '',
++};
++const response = (data: unknown) => ({ ok: true, json: async () => data });
++
++function setup(canManage = true) {
++  const client = new QueryClient({
++    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
++    logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() },
++  });
++  fetchMock.mockImplementation(async (url: string) => {
++    if (url.endsWith('/me'))
++      return response({ can_manage: canManage, company_name: 'Empresa', user: {} });
++    return response({ documents: [document], total: 1, max_file_mb: 10 });
++  });
++  const wrapper = ({ children }: { children: ReactNode }) => (
++    <QueryClientProvider client={client}>{children}</QueryClientProvider>
++  );
++  const hook = renderHook(({ userId }) => useLibrary(userId), {
++    wrapper,
++    initialProps: { userId: 'user-one' },
++  });
++  return { ...hook, client };
++}
++
++describe('Library session ownership', () => {
++  it('does not start the document request before /me authorizes access', async () => {
++    const { result, unmount } = setup();
++    await waitFor(() => expect(result.current.documents.isSuccess).toBe(true));
++    expect(fetchMock.mock.calls[0][0]).toBe('/api/company-data/me');
++    expect(fetchMock.mock.calls[1][0]).toBe('/api/company-data/documents');
++    unmount();
++  });
++
++  it('rejects management operations without can_manage even if invoked outside the UI', async () => {
++    const { result, unmount } = setup(false);
++    await waitFor(() => expect(result.current.access.isSuccess).toBe(true));
++    let failure: unknown;
++    await act(async () => {
++      try {
++        await result.current.remove.mutateAsync('one');
++      } catch (error) {
++        failure = error;
++      }
++    });
++    expect(failure).toEqual(new CompanyApiError(403));
++    expect(fetchMock.mock.calls.some(([, options]) => options.method === 'DELETE')).toBe(false);
++    unmount();
++  });
++
++  it('aborts late uploads and removes private query and mutation caches on unmount', async () => {
++    const { result, client, unmount } = setup();
++    await waitFor(() => expect(result.current.documents.isSuccess).toBe(true));
++    let finish: (value: unknown) => void = () => undefined;
++    let signal: AbortSignal | undefined;
++    fetchMock.mockImplementation((_url, options) => {
++      signal = options.signal;
++      return new Promise((resolve) => {
++        finish = resolve;
++      });
++    });
++    let operation: Promise<unknown>;
++    act(() => {
++      operation = result.current.upload
++        .mutateAsync([new File(['secret'], 'private.txt')])
++        .catch((error) => error);
++    });
++    await waitFor(() => expect(signal).toBeDefined());
++    unmount();
++    expect(signal?.aborted).toBe(true);
++    expect(client.getQueriesData(companyKeys.all('user-one'))).toEqual([]);
++    expect(client.getMutationCache().findAll({ mutationKey: companyKeys.all('user-one') })).toEqual(
++      [],
++    );
++    finish(response({ documents: [document], duplicates: [] }));
++    const error = await operation!;
++    expect(error).toMatchObject({ name: 'AbortError' });
++    expect(client.getQueriesData(companyKeys.all('user-one'))).toEqual([]);
++  });
++
++  it('never retains the old identity data after a user change', async () => {
++    const { result, rerender, client, unmount } = setup();
++    await waitFor(() => expect(result.current.documents.isSuccess).toBe(true));
++    rerender({ userId: 'user-two' });
++    expect(result.current.documents.data).toBeUndefined();
++    expect(client.getQueriesData(companyKeys.all('user-one'))).toEqual([]);
++    await waitFor(() => expect(result.current.documents.isSuccess).toBe(true));
++    unmount();
++  });
++
++  it('uses a temporary object URL for download and revokes it when leaving the page', async () => {
++    const { result, unmount } = setup();
++    await waitFor(() => expect(result.current.documents.isSuccess).toBe(true));
++    const create = jest.fn(() => 'blob:private');
++    const revoke = jest.fn();
++    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: create });
++    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke });
++    const click = jest
++      .spyOn(HTMLAnchorElement.prototype, 'click')
++      .mockImplementation(() => undefined);
++    fetchMock.mockResolvedValue({ ok: true, blob: async () => new Blob(['text']) });
++    await act(async () => {
++      await result.current.download.mutateAsync(document);
++    });
++    expect(create).toHaveBeenCalledTimes(1);
++    expect(click).toHaveBeenCalledTimes(1);
++    expect(window.document.querySelector('a[download]')).toBeNull();
++    unmount();
++    expect(revoke).toHaveBeenCalledWith('blob:private');
++  });
++});
+--- a/client/src/components/CompanyDocuments/useLibrary.ts
++++ b/client/src/components/CompanyDocuments/useLibrary.ts
+@@ -0,0 +1,156 @@
++import { useEffect, useRef } from 'react';
++import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
++import type { CompanyDocument } from './api';
++import { companyApi, companyKeys, CompanyApiError, needsPolling } from './api';
++
++/**
++ * A página é montada com key=user.id. O cleanup aborta os pedidos desta instância
++ * e elimina os resultados privados, tanto ao sair da página como ao mudar de conta.
++ * Não há keepPreviousData, persistência ou dados demonstrativos nesta biblioteca.
++ */
++export default function useLibrary(userId: string) {
++  const queryClient = useQueryClient();
++  const controllers = useRef(new Set<AbortController>());
++  const objectURLs = useRef(new Map<string, ReturnType<typeof setTimeout>>());
++  const active = useRef(true);
++
++  useEffect(() => {
++    active.current = true;
++    const activeControllers = controllers.current;
++    const activeURLs = objectURLs.current;
++    return () => {
++      active.current = false;
++      activeControllers.forEach((controller) => controller.abort());
++      activeControllers.clear();
++      activeURLs.forEach((timer, url) => {
++        clearTimeout(timer);
++        URL.revokeObjectURL(url);
++      });
++      activeURLs.clear();
++      void queryClient.cancelQueries(companyKeys.all(userId));
++      queryClient.removeQueries(companyKeys.all(userId));
++      // Mutações também guardam variáveis/resultados (incluindo nomes de arquivos).
++      const mutationCache = queryClient.getMutationCache();
++      mutationCache.findAll({ mutationKey: companyKeys.all(userId) }).forEach((mutation) => {
++        mutationCache.remove(mutation);
++      });
++    };
++  }, [queryClient, userId]);
++
++  /** React Query fornece signal às queries, mas não às mutações: criamos um por operação. */
++  const cancellable = async <T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
++    const controller = new AbortController();
++    controllers.current.add(controller);
++    try {
++      const result = await operation(controller.signal);
++      controller.signal.throwIfAborted();
++      return result;
++    } finally {
++      controllers.current.delete(controller);
++    }
++  };
++
++  const access = useQuery(companyKeys.me(userId), ({ signal }) => companyApi.me(signal), {
++    cacheTime: 0,
++    staleTime: 0,
++    retry: false,
++    refetchOnWindowFocus: true,
++  });
++  const documents = useQuery(
++    companyKeys.documents(userId),
++    ({ signal }) => companyApi.documents(signal),
++    {
++      enabled: access.isSuccess,
++      cacheTime: 0,
++      staleTime: 0,
++      retry: false,
++      refetchOnWindowFocus: true,
++      // Não manter polling se a API falhar, a aba estiver oculta ou todos os
++      // documentos estiverem prontos/com erro. Reabrir/focar revalida a lista.
++      refetchInterval: (data, query) =>
++        query.state.status !== 'error' && needsPolling(data) ? 2500 : false,
++      refetchIntervalInBackground: false,
++    },
++  );
++
++  const invalidate = () => {
++    if (active.current) {
++      return queryClient.invalidateQueries(companyKeys.documents(userId));
++    }
++  };
++  const mutationError = (error: Error) => {
++    if (active.current && error instanceof CompanyApiError && error.status === 403) {
++      // A autorização pertence ao servidor; revalidar se a função foi revogada
++      // enquanto a página estava aberta, sem confiar num papel guardado no browser.
++      void queryClient.invalidateQueries(companyKeys.me(userId));
++      void invalidate();
++    }
++  };
++  const requireManager = () => {
++    if (!active.current || !access.isSuccess || access.data.can_manage !== true) {
++      throw new CompanyApiError(403);
++    }
++  };
++
++  const upload = useMutation({
++    mutationKey: [...companyKeys.all(userId), 'upload'],
++    mutationFn: (files: File[]) => {
++      requireManager();
++      return cancellable((signal) => companyApi.upload(files, signal));
++    },
++    onSuccess: invalidate,
++    onError: mutationError,
++  });
++  const retry = useMutation({
++    mutationKey: [...companyKeys.all(userId), 'retry'],
++    mutationFn: (id: string) => {
++      requireManager();
++      return cancellable((signal) => companyApi.retry(id, signal));
++    },
++    onSuccess: invalidate,
++    onError: mutationError,
++  });
++  const remove = useMutation({
++    mutationKey: [...companyKeys.all(userId), 'delete'],
++    mutationFn: (id: string) => {
++      requireManager();
++      return cancellable((signal) => companyApi.remove(id, signal));
++    },
++    onSuccess: invalidate,
++    onError: mutationError,
++  });
++  const download = useMutation({
++    mutationKey: [...companyKeys.all(userId), 'download'],
++    mutationFn: (document: CompanyDocument) =>
++      cancellable(async (signal) => {
++        const blob = await companyApi.download(document.id, signal);
++        signal.throwIfAborted();
++        const url = URL.createObjectURL(blob);
++        const anchor = window.document.createElement('a');
++        anchor.href = url;
++        anchor.download = document.name;
++        // A revogação imediata pode interromper o download em alguns browsers.
++        // O pequeno atraso mantém o URL apenas até o browser iniciar a transferência;
++        // sair da página revoga-o imediatamente e cancela este timer.
++        const timer = setTimeout(() => {
++          URL.revokeObjectURL(url);
++          objectURLs.current.delete(url);
++        }, 1000);
++        objectURLs.current.set(url, timer);
++        try {
++          window.document.body.appendChild(anchor);
++          anchor.click();
++        } catch (error) {
++          clearTimeout(timer);
++          URL.revokeObjectURL(url);
++          objectURLs.current.delete(url);
++          throw error;
++        } finally {
++          anchor.remove();
++        }
++      }),
++    onError: mutationError,
++  });
++
++  return { access, documents, upload, retry, remove, download };
++}
+--- a/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
++++ b/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
+@@ -7,6 +7,7 @@
+ import { useActivePanel, resolveActivePanel, DEFAULT_PANEL } from '~/Providers';
+ import AgentMarketplaceButton from '~/components/Nav/AgentMarketplaceButton';
+ import { CLOSE_SIDEBAR_ID } from '~/components/Chat/Menus/OpenSidebar';
++import CompanyDocumentsEntry from '~/components/CompanyDocuments/Entry';
+ import useDirection, { inlineSide } from '~/hooks/Nav/useDirection';
+ import useNewChat from '~/hooks/Conversations/useNewChat';
+ import { lazyWithRecovery } from '~/lib/assets/lazy';
+@@ -173,6 +174,7 @@
+       />
+       <NewChatButton setActive={setActive} switchToHistory={switchToHistory} />
+       <AgentMarketplaceButton />
++      <CompanyDocumentsEntry layout="icon" onNavigate={onNavigate} />
+       <div className="border-border-inset mx-2 border-b" />
+       <div className="flex flex-col gap-1 overflow-y-auto">
+         {links.map((link) => (
+--- a/client/src/components/UnifiedSidebar/Sidebar.tsx
++++ b/client/src/components/UnifiedSidebar/Sidebar.tsx
+@@ -2,6 +2,7 @@
+ import type { NavLink } from '~/common';
+ import { isRtlElement } from '~/hooks/Nav/useDirection';
+ import SidePanelNav from '~/components/SidePanel/Nav';
++import CompanyDocumentsEntry from '~/components/CompanyDocuments/Entry';
+ import ExpandedPanel from './ExpandedPanel';
+ import { cn } from '~/utils';
+ 
+@@ -47,13 +48,19 @@
+              *  the edge is drawn here. The panel and the content beside it now sit
+              *  on the same surface, so the fill no longer separates them on its
+              *  own and the boundary has to be a line in every theme. */
+-            'border-border-light bg-surface-sidebar min-h-0 flex-1 overflow-hidden border-e',
++            'border-border-light bg-surface-sidebar flex min-h-0 flex-1 flex-col overflow-hidden border-e',
+             expanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+           )}
+           style={{ transition: expanded ? 'opacity 200ms ease 80ms' : 'opacity 150ms ease' }}
+           aria-hidden={!expanded}
++          inert={!expanded ? '' : undefined}
+         >
+-          <SidePanelNav links={links} />
++          <div className="shrink-0 px-3 pt-2">
++            <CompanyDocumentsEntry />
++          </div>
++          <div className="min-h-0 flex-1 overflow-hidden">
++            <SidePanelNav links={links} />
++          </div>
+         </nav>
+       </div>
+       <div
+--- a/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
++++ b/client/src/components/UnifiedSidebar/UnifiedSidebar.tsx
+@@ -21,6 +21,7 @@
+ import { MobileHeader, MobileBottomBar, MobileShortcutTargets } from './mobile';
+ import AgentMarketplaceButton from '~/components/Nav/AgentMarketplaceButton';
+ import { MyFilesModal } from '~/components/Chat/Input/Files/MyFilesModal';
++import CompanyDocumentsEntry from '~/components/CompanyDocuments/Entry';
+ import useUnifiedSidebarLinks from '~/hooks/Nav/useUnifiedSidebarLinks';
+ import { ChatFormProvider, ActivePanelProvider } from '~/Providers';
+ import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
+@@ -274,6 +275,9 @@
+           <div className="shrink-0 px-3 pt-2 empty:hidden">
+             <AgentMarketplaceButton layout="row" onNavigate={handleCollapse} />
+           </div>
++          <div className="shrink-0 px-3 pt-2">
++            <CompanyDocumentsEntry onNavigate={handleCollapse} />
++          </div>
+           <nav id="chat-history-nav" className="bg-surface-sidebar min-h-0 flex-1 overflow-hidden">
+             <SidePanelNav links={links} />
+           </nav>
+--- a/client/src/routes/index.tsx
++++ b/client/src/routes/index.tsx
+@@ -50,6 +50,12 @@
+     Component: m.ProjectsView,
+   }));
+ 
++// A biblioteca é filha de Root: partilha sessão, tema e UnifiedSidebar com o chat.
++const loadCompanyDocuments = () =>
++  importWithRecovery(() => import('~/components/CompanyDocuments')).then((m) => ({
++    Component: m.default,
++  }));
++
+ const loadProjectWorkspace = () =>
+   importWithRecovery(() => import('~/components/Projects')).then((m) => ({
+     Component: m.ProjectWorkspace,
+@@ -167,6 +173,10 @@
+                   element: <ChatRoute />,
+                 },
+                 {
++                  path: 'company-documents',
++                  lazy: loadCompanyDocuments,
++                },
++                {
+                   path: 'search',
+                   lazy: loadSearch,
+                 },

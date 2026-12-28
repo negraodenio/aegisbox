@@ -1,0 +1,53 @@
+{
+  "dataset_name": "aegisbox-v21-synthetic-eval",
+  "domains_covered": ["legal", "compliance", "technical", "cybersecurity", "business"],
+  "expected_contract_findings": {
+    "document": "doc1_contrato_servicos.txt",
+    "required_categories": [
+      "OBJECTIVE_ERROR",
+      "INCONSISTENCY",
+      "MISSING_INFORMATION",
+      "COMPLIANCE_GAP",
+      "RISK"
+    ],
+    "expected_patterns": [
+      "Lei n.º 67/98",
+      "Diretiva 95/46/CE",
+      "2026-03-01",
+      "50.000,00",
+      "Anexo IV",
+      "responsabilidade ilimitada",
+      "renovação automática"
+    ]
+  },
+  "graphrag_queries": [
+    {
+      "case_id": "EVAL-LEGAL-01",
+      "query": "Que diploma revogou a Lei n.º 67/98 e qual a legislação aplicável ao tratamento de dados?",
+      "strategy": "AUTO",
+      "expected_documents": ["doc2_diploma_legal_nis2.txt", "doc1_contrato_servicos.txt"],
+      "expected_terms": ["lei n.º 58/2019", "2016/679"]
+    },
+    {
+      "case_id": "EVAL-COMP-02",
+      "query": "Que políticas internas implementam o requisito regulatório NIS2-04?",
+      "strategy": "GRAPH_FIRST",
+      "expected_documents": ["doc3_politica_interna_seguranca.txt"],
+      "expected_terms": ["política de proteção de dados", "nis2-04", "syft"]
+    },
+    {
+      "case_id": "EVAL-TECH-03",
+      "query": "Quais sistemas dependem do componente vulnerável urllib3 afetado por CVE-2026-21441?",
+      "strategy": "GRAPH_EXPANDED",
+      "expected_documents": ["doc4_arquitetura_tecnica.txt", "doc5_alerta_ciberseguranca.txt"],
+      "expected_terms": ["portal aegisbox api", "urllib3", "cve-2026-21441"]
+    },
+    {
+      "case_id": "EVAL-BIZ-04",
+      "query": "Qual o fornecedor e orçamento do produto Portal AegisBox API?",
+      "strategy": "HYBRID",
+      "expected_documents": ["doc6_relatorio_fornecedores.csv"],
+      "expected_terms": ["lusitania digital solutions", "50000"]
+    }
+  ]
+}

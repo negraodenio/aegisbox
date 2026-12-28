@@ -1,0 +1,10 @@
+[Unit]
+Description=AegisBox Self-Healing Watchdog Check
+Requires=docker.service
+After=docker.service aegisbox.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/aegisbox/linux-edition
+ExecStart=/opt/aegisbox/linux-edition/scripts/watchdog-aegisbox.sh /opt/aegisbox/linux-edition
+TimeoutStartSec=240

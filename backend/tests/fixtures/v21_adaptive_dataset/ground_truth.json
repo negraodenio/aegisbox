@@ -1,0 +1,35 @@
+{
+  "dataset": "aegisbox-v21-adaptive-eval",
+  "cases": [
+    {
+      "case_id": "ADAPT-LEGAL-PT-01",
+      "query": "Qual o prazo de notificação de incidentes NIS2 e retenção de auditoria segundo o Decreto-Lei 99/2025?",
+      "expected_documents": ["doc-legal-01"],
+      "expected_terms": ["24 horas", "72 horas", "5 anos"]
+    },
+    {
+      "case_id": "ADAPT-CONTRACT-PT-02",
+      "query": "Qual a disponibilidade mensal mínima e onde ficam as chaves criptográficas no contrato com a IberiaSec?",
+      "expected_documents": ["doc-contract-02"],
+      "expected_terms": ["99,9%", "hsm"]
+    },
+    {
+      "case_id": "ADAPT-POLICY-EN-03",
+      "query": "What is the baseline embedding model dimension and KPI mean retrieval latency target in the AI governance policy?",
+      "expected_documents": ["doc-policy-03"],
+      "expected_terms": ["bge-m3", "1024", "50 ms"]
+    },
+    {
+      "case_id": "ADAPT-TECH-EN-04",
+      "query": "What happens during RAM backpressure in Procedimento 1.2 for priority 3 and 4 jobs?",
+      "expected_documents": ["doc-tech-04"],
+      "expected_terms": ["min_free_ram_mb", "priority 3", "priority 1"]
+    },
+    {
+      "case_id": "ADAPT-XLSX-PT-05",
+      "query": "Qual o fornecedor e orçamento EUR do sistema Portal AegisBox API na folha Custos_Sistemas?",
+      "expected_documents": ["doc-xlsx-05"],
+      "expected_terms": ["iberiasec", "45000"]
+    }
+  ]
+}

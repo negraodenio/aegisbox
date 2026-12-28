@@ -1,0 +1,4 @@
+Sistema,Fornecedor,Orcamento_EUR,SLA_ms,Regiao
+Portal AegisBox API,IberiaSec Lda,45000 EUR,180 ms,UE-Oeste
+Talk to Data Engine,Desenvolvimento Interno,18000 EUR,250 ms,UE-Oeste
+Ollama Local Runtime,Open Weights On-Prem,0 EUR,95 ms,On-Premise

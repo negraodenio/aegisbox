@@ -1,0 +1,360 @@
+name: aegisbox
+
+services:
+  mongodb:
+    image: mongo:8.0.20
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_MONGO_MEM:-1536m}
+    cpus: ${AEGISBOX_MONGO_CPUS:-1.5}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: iaowner
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Missing MONGO_PASSWORD}
+    networks:
+      - aegisbox_data
+    volumes:
+      - mongo_data:/data/db
+      - mongo_config:/data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+  vectordb:
+    image: pgvector/pgvector:0.8.0-pg15-trixie
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_PG_MEM:-1280m}
+    cpus: ${AEGISBOX_PG_CPUS:-1.5}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: librechat_rag
+      POSTGRES_USER: librechat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Missing POSTGRES_PASSWORD}
+    networks:
+      - aegisbox_data
+    volumes:
+      - vector_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  ollama:
+    image: ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_OLLAMA_MEM:-8g}
+    cpus: ${AEGISBOX_OLLAMA_CPUS:-6.0}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-1}
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-5m}
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-4096}
+    networks:
+      - aegisbox_data
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+  rag_api:
+    image: registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:31944d50e1e4dc5ad8ff38efcfadc022bac8e3dbd108c802db646a534f5236e9
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_RAG_MEM:-1536m}
+    cpus: ${AEGISBOX_RAG_CPUS:-2.0}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RAG_HOST: 0.0.0.0
+      RAG_PORT: "8000"
+      RAG_UPLOAD_DIR: /app/uploads/
+      VECTOR_DB_TYPE: pgvector
+      POSTGRES_DB: librechat_rag
+      PGVECTOR_CREATE_EXTENSION: "false"
+      POSTGRES_USER: ${AEGISBOX_RAG_DB_USER:-aegisbox_rag}
+      POSTGRES_PASSWORD: ${AEGISBOX_RAG_DB_PASSWORD:?Missing AEGISBOX_RAG_DB_PASSWORD}
+      COLLECTION_NAME: ${COLLECTION_NAME:-ia_box_bgem3_v1}
+      EMBEDDINGS_PROVIDER: ollama
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-bge-m3:567m}
+      OLLAMA_BASE_URL: http://ollama:11434
+      JWT_SECRET: ${JWT_SECRET:?Missing JWT_SECRET}
+      CHUNK_SIZE: "800"
+      CHUNK_OVERLAP: "100"
+      EMBEDDING_BATCH_SIZE: "8"
+      EMBEDDING_MAX_QUEUE_SIZE: "2"
+      PARALLEL_EXECUTION: "1"
+      RAG_THREAD_POOL_SIZE: "2"
+      PDF_EXTRACT_IMAGES: "false"
+      SCARF_NO_ANALYTICS: "true"
+      DO_NOT_TRACK: "true"
+    networks:
+      - aegisbox_data
+    volumes:
+      - rag_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; r=json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5)); assert isinstance(r,dict) and r.get('status')=='UP'"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    depends_on:
+      vectordb:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+
+  api:
+    image: aegisbox-librechat:2.1.3
+    build:
+      context: ./librechat-integration
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_API_MEM:-2g}
+    cpus: ${AEGISBOX_API_CPUS:-2.0}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "3080"
+      MONGO_URI: mongodb://iaowner:${MONGO_PASSWORD:?Missing MONGO_PASSWORD}@mongodb:27017/LibreChat?authSource=admin
+      RAG_API_URL: http://rag_api:8000
+      RAG_PORT: "8000"
+      NODE_OPTIONS: ${LIBRECHAT_NODE_OPTIONS:---max-old-space-size=1536}
+      TTD_API_URL: http://talk_data:8000
+      TTD_PUBLIC_URL: ${DOMAIN_SERVER:-https://localhost}
+      TTD_ALLOWED_ORIGINS: ${TTD_ALLOWED_ORIGINS:-}
+    ports:
+      - "127.0.0.1:3080:3080"
+    networks:
+      - aegisbox_edge
+      - aegisbox_data
+    volumes:
+      - ./librechat.yaml:/app/librechat.yaml:ro
+      - librechat_uploads:/app/uploads
+      - librechat_images:/app/client/public/images
+      - librechat_logs:/app/logs
+      - librechat_data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3080/health',{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rag_api:
+        condition: service_healthy
+
+  talk_data:
+    image: aegisbox-talk-to-data:2.1.3
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_TTD_MEM:-768m}
+    cpus: ${AEGISBOX_TTD_CPUS:-1.0}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      DATA_DIR: /data
+      LIBRECHAT_URL: http://api:3080
+      LIBRECHAT_PUBLIC_URL: ${DOMAIN_CLIENT:-https://localhost}
+      TTD_PUBLIC_URL: ${DOMAIN_CLIENT:-https://localhost}
+      RAG_URL: http://rag_api:8000
+      OLLAMA_URL: http://ollama:11434
+      CHAT_MODEL: ${CHAT_MODEL:-amalia-9b}
+      RAG_CONTEXT_CHARS: ${RAG_CONTEXT_CHARS:-1800}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-bge-m3:567m}
+      COLLECTION_NAME: ${COLLECTION_NAME:-ia_box_bgem3_v1}
+      POSTGRES_DB: librechat_rag
+      AEGISBOX_APP_DB_USER: ${AEGISBOX_APP_DB_USER:-aegisbox_app}
+      AEGISBOX_APP_DB_PASSWORD: ${AEGISBOX_APP_DB_PASSWORD:?Missing AEGISBOX_APP_DB_PASSWORD}
+      AEGISBOX_DB_ROLE_KIND: app
+      AEGISBOX_REQUIRE_POSTGRES: "true"
+      AEGISBOX_READ_ONLY_MODE: "false"
+      AEGISBOX_START_WORKER: "true"
+      AEGISBOX_TENANCY_MODE: ${AEGISBOX_TENANCY_MODE:-single-tenant}
+      AEGISBOX_STRICT_TENANT_MEMBERSHIP: ${AEGISBOX_STRICT_TENANT_MEMBERSHIP:-false}
+      AEGISBOX_TENANT_IDS: ${AEGISBOX_TENANT_IDS:-}
+      AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+      MONGODB_HOST: mongodb
+      POSTGRES_HOST: vectordb
+      CONTROL_CENTER_TCP_PROBES: "true"
+      AEGISBOX_AUTO_EXTRACT_KNOWLEDGE: "true"
+      TTD_EXTENDED_FORMATS: "true"
+      AEGISBOX_DEPLOYMENT_PROFILE: ${AEGISBOX_DEPLOYMENT_PROFILE:-mid_32gb}
+      AEGISBOX_KNOWLEDGE_WORKER_CONCURRENCY: ${AEGISBOX_KNOWLEDGE_WORKER_CONCURRENCY:-1}
+      AEGISBOX_GRAPH_MAX_DEPTH: ${AEGISBOX_GRAPH_MAX_DEPTH:-4}
+      JWT_SECRET: ${JWT_SECRET:?Missing JWT_SECRET}
+      TTD_SERVICE_KEY: ${TTD_SERVICE_KEY:?Missing TTD_SERVICE_KEY}
+      TTD_ORG_ID: ${TTD_ORG_ID:?Missing TTD_ORG_ID}
+      TTD_ADMIN_USER_IDS: ${TTD_ADMIN_USER_IDS:-}
+      TTD_ALLOWED_ORIGINS: ${TTD_ALLOWED_ORIGINS:-}
+    networks:
+      - aegisbox_edge
+      - aegisbox_data
+    volumes:
+      - talk_data_store:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 45s
+    depends_on:
+      api:
+        condition: service_healthy
+      vectordb:
+        condition: service_healthy
+      rag_api:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+
+  scanner_worker:
+    image: aegisbox-scanner-worker:2.1.3
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.scanner
+      args:
+        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_SCANNER_MEM:-1024m}
+    cpus: ${AEGISBOX_SCANNER_CPUS:-1.0}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      DATA_DIR: /data
+      AEGISBOX_ARTIFACTS_DIR: /data/security_artifacts
+      POSTGRES_DB: librechat_rag
+      AEGISBOX_APP_DB_USER: ${AEGISBOX_SCANNER_DB_USER:-aegisbox_scanner}
+      AEGISBOX_APP_DB_PASSWORD: ${AEGISBOX_SCANNER_DB_PASSWORD:?Missing AEGISBOX_SCANNER_DB_PASSWORD}
+      AEGISBOX_DB_ROLE_KIND: scanner
+      AEGISBOX_REQUIRE_POSTGRES: "true"
+      AEGISBOX_READ_ONLY_MODE: "false"
+      AEGISBOX_TENANCY_MODE: ${AEGISBOX_TENANCY_MODE:-single-tenant}
+      AEGISBOX_TENANT_IDS: ${AEGISBOX_TENANT_IDS:-}
+      AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+      POSTGRES_HOST: vectordb
+      POSTGRES_PORT: "5432"
+      AEGISBOX_TARGETS_JSON: ${AEGISBOX_TARGETS_JSON:-[]}
+      TTD_ORG_ID: ${TTD_ORG_ID:?Missing TTD_ORG_ID}
+    networks:
+      - aegisbox_data
+    volumes:
+      - security_artifacts:/data/security_artifacts
+      - ./scan-targets:/scan-targets:ro
+    depends_on:
+      vectordb:
+        condition: service_healthy
+
+  migrations:
+    image: aegisbox-migrations:2.1.3
+    profiles: ["migrations"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+    command: ["python", "-m", "talk_to_data.aegisbox.migrate"]
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      POSTGRES_DB: librechat_rag
+      POSTGRES_HOST: vectordb
+      POSTGRES_PORT: "5432"
+      AEGISBOX_MIGRATION_DB_USER: librechat
+      AEGISBOX_MIGRATION_DB_PASSWORD: ${POSTGRES_PASSWORD:?Missing POSTGRES_PASSWORD}
+      AEGISBOX_APP_DB_USER: ${AEGISBOX_APP_DB_USER:-aegisbox_app}
+      AEGISBOX_APP_DB_PASSWORD: ${AEGISBOX_APP_DB_PASSWORD:?Missing AEGISBOX_APP_DB_PASSWORD}
+      AEGISBOX_SCANNER_DB_USER: ${AEGISBOX_SCANNER_DB_USER:-aegisbox_scanner}
+      AEGISBOX_SCANNER_DB_PASSWORD: ${AEGISBOX_SCANNER_DB_PASSWORD:?Missing AEGISBOX_SCANNER_DB_PASSWORD}
+      AEGISBOX_RAG_DB_USER: ${AEGISBOX_RAG_DB_USER:-aegisbox_rag}
+      AEGISBOX_RAG_DB_PASSWORD: ${AEGISBOX_RAG_DB_PASSWORD:?Missing AEGISBOX_RAG_DB_PASSWORD}
+      TTD_ORG_ID: ${TTD_ORG_ID:?Missing TTD_ORG_ID}
+    networks:
+      - aegisbox_data
+    depends_on:
+      vectordb:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    mem_limit: ${AEGISBOX_CADDY_MEM:-128m}
+    cpus: ${AEGISBOX_CADDY_CPUS:-0.5}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    environment:
+      AEGISBOX_SITE_ADDRESS: ${AEGISBOX_SITE_ADDRESS:-:443}
+      AEGISBOX_TLS_MODE: ${AEGISBOX_TLS_MODE:-internal}
+    ports:
+      - "${AEGISBOX_HTTP_PORT:-80}:80"
+      - "${AEGISBOX_HTTPS_PORT:-443}:443"
+    networks:
+      - aegisbox_edge
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  aegisbox_edge:
+    driver: bridge
+  aegisbox_data:
+    driver: bridge
+    internal: true
+
+volumes:
+  mongo_data:
+  mongo_config:
+  vector_data:
+  ollama_data:
+  rag_uploads:
+  librechat_uploads:
+  librechat_images:
+  librechat_logs:
+  librechat_data:
+  talk_data_store:
+  security_artifacts:
+  caddy_data:
+  caddy_config:

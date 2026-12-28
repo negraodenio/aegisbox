@@ -1,0 +1,54 @@
+{
+  "full_official_or_internal": {
+    "selected_count": 666,
+    "excluded_counts": {
+      "quarantine_or_governance": 174,
+      "sector_filtered": 0,
+      "corrupt_or_unreadable": 12,
+      "needs_ocr": 54,
+      "duplicate_sha256": 59,
+      "unverified_license": 643,
+      "historical_noise": 8,
+      "size_limit": 0
+    },
+    "needs_ocr_count": 0
+  },
+  "full_including_unverified": {
+    "selected_count": 1295,
+    "excluded_counts": {
+      "quarantine_or_governance": 174,
+      "sector_filtered": 0,
+      "corrupt_or_unreadable": 12,
+      "needs_ocr": 54,
+      "duplicate_sha256": 73,
+      "unverified_license": 0,
+      "historical_noise": 8,
+      "size_limit": 0
+    }
+  },
+  "core_pt_eu_le_10mb": {
+    "selected_count": 143,
+    "excluded_counts": {
+      "quarantine_or_governance": 174,
+      "sector_filtered": 1262,
+      "corrupt_or_unreadable": 0,
+      "needs_ocr": 0,
+      "duplicate_sha256": 7,
+      "unverified_license": 169,
+      "historical_noise": 8,
+      "size_limit": 8
+    },
+    "by_sector": null,
+    "by_classification": null
+  },
+  "packs": [
+    "core_pt_eu",
+    "cyber_privacy",
+    "health",
+    "finance",
+    "energy",
+    "public_admin",
+    "agro",
+    "tourism"
+  ]
+}

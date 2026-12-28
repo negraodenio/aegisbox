@@ -1,0 +1,9 @@
+[Unit]
+Description=AegisBox Daily Consistent Volume & Database Backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/aegisbox/linux-edition
+ExecStart=/opt/aegisbox/linux-edition/scripts/backup-aegisbox.sh /var/backups/aegisbox
+Nice=10
+MemoryMax=1G

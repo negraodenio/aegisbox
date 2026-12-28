@@ -1,0 +1,17 @@
+[Unit]
+Description=AegisBox Europe Enterprise Appliance Stack
+Requires=docker.service
+Wants=network-online.target
+After=docker.service containerd.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/aegisbox/linux-edition
+ExecStart=/opt/aegisbox/linux-edition/scripts/boot-aegisbox.sh /opt/aegisbox/linux-edition
+ExecStop=/usr/bin/docker compose -p aegisbox -f /opt/aegisbox/linux-edition/compose.linux.yaml stop
+TimeoutStartSec=360
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

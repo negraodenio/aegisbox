@@ -1,0 +1,112 @@
+version: 1.3.19
+cache: true
+
+interface:
+  customWelcome: 'Bem-vindo ao AegisBox Europe, {{user.name}}'
+  modelSelect: true
+  parameters: false
+  presets: false
+  bookmarks: true
+  memories: false
+  webSearch: false
+  runCode: false
+  fileSearch: true
+  multiConvo: false
+  mcpServers:
+    use: false
+    create: false
+    share: false
+    public: false
+  agents:
+    use: false
+    create: false
+    share: false
+    public: false
+  marketplace:
+    use: false
+  remoteAgents:
+    use: false
+    create: false
+    share: false
+    public: false
+  prompts:
+    use: true
+    create: true
+    share: false
+    public: false
+
+endpoints:
+  agents:
+    disableBuilder: true
+    maxRecursionLimit: 6
+    capabilities:
+      - file_search
+  custom:
+    - name: Talk to Data
+      apiKey: '${TTD_SERVICE_KEY}'
+      baseURL: http://talk_data:8000/v1/
+      headers:
+        X-TTD-User-ID: '{{LIBRECHAT_USER_ID}}'
+      models:
+        default:
+          - cliente-dados:4b
+        fetch: false
+      titleConvo: false
+      titleModel: current_model
+      modelDisplayLabel: Documentos da Empresa
+      tokenConfig:
+        'cliente-dados:4b':
+          prompt: 0
+          completion: 0
+          context: 4096
+      addParams:
+        max_tokens: 512
+      dropParams:
+        - tools
+        - tool_choice
+    - name: Ollama
+      apiKey: ollama-local-placeholder
+      baseURL: http://ollama:11434/v1/
+      models:
+        default:
+          - amalia-9b
+          - mistral:7b
+          - ministral-3:3b
+          - teuken-7b-commercial
+        fetch: false
+      titleConvo: false
+      titleModel: current_model
+      modelDisplayLabel: IA Soberana UE & Portugal
+      tokenConfig:
+        'amalia-9b':
+          prompt: 0
+          completion: 0
+          context: 4096
+        'ministral-3:3b':
+          prompt: 0
+          completion: 0
+          context: 4096
+        'mistral:7b':
+          prompt: 0
+          completion: 0
+          context: 4096
+        'teuken-7b-commercial':
+          prompt: 0
+          completion: 0
+          context: 4096
+      addParams:
+        max_tokens: 1024
+
+fileConfig:
+  endpoints:
+    default:
+      fileLimit: 3
+      fileSizeLimit: 10
+      totalSizeLimit: 20
+      legacyFileUploadUX: true
+      supportedMimeTypes:
+        - '^application/pdf$'
+        - '^text/plain$'
+        - '^text/markdown$'
+  serverFileSizeLimit: 20
+  fileTokenLimit: 6000

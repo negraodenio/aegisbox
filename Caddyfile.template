@@ -1,0 +1,36 @@
+# AegisBox Europe — Containerized Reverse Proxy (Caddy TLS 1.3)
+# Default: serves HTTPS on :443 with internal CA (works for LAN IP, .local, or localhost)
+# and redirects HTTP :80 -> HTTPS. For a public FQDN with ACME, set AEGISBOX_SITE_ADDRESS
+# and AEGISBOX_TLS_MODE=<admin-email> in .env.
+{
+	auto_https disable_redirects
+}
+
+:80 {
+	redir https://{host}{uri} permanent
+}
+
+{$AEGISBOX_SITE_ADDRESS::443} {
+	tls {$AEGISBOX_TLS_MODE:internal}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	request_body {
+		max_size 110MB
+	}
+
+	reverse_proxy api:3080 {
+		flush_interval -1
+		transport http {
+			read_timeout 300s
+			write_timeout 300s
+		}
+	}
+}
