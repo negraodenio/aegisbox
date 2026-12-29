@@ -1,0 +1,39 @@
+# AegisBox Operator EU VPS — Caddyfile (Phase 9.9)
+# Minimal EU VPS (2 vCPU / 4 GB / 40 GB). Zero client data stored here.
+# Let's Encrypt automatic TLS. Static signed artifacts only (no directory listing).
+
+updates.aegisbox.pt {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    @allowed_paths path /channels/*/latest/manifest.signed.json /channels/*/packages/*
+    handle @allowed_paths {
+        root * /srv/aegisbox-updates
+        file_server
+    }
+
+    respond 404
+}
+
+suporte.aegisbox.pt {
+    header {
+        X-Content-Type-Options "nosniff"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    # Rendezvous traffic itself runs over ephemeral UDP 51820 WireGuard.
+    # No client data, no public admin panel, no third-party VPN/cloud.
+    handle /health {
+        respond "ok" 200
+    }
+
+    respond "AegisBox Rendezvous Endpoint (no client data stored)" 200
+}

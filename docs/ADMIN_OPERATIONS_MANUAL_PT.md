@@ -132,3 +132,10 @@ Princípio inegociável: **o cliente puxa, o fornecedor nunca empurra às escond
 
 ### 8.4 Painel Local de Frota (`fleet-manager/`)
 - Ferramenta **fora da caixa do cliente** (não incluída em `compose.linux.yaml`), executada localmente pelo operador para importar apenas os JSONs de relatório mensal/diagnóstico enviados voluntariamente pelos clientes, rejeitando automaticamente chaves de conteúdo/segredos e exportando um painel HTML estático 100% offline.
+
+### 8.5 Calendário Mensal, Controlos Admin e Rede Outbound-Only (Fases 9.7–9.9)
+- **Calendário default:** Dia 25 (`beta`) · Dia 30 ou último dia de fevereiro (`stable`) · janela `02:00–05:00` · até 3 tentativas automáticas em noites seguintes antes de ficar pendente para aprovação manual · Dia 1 (`aegisbox-monthly-report.timer`) gera o relatório mensal local do mês anterior em JSON/MD/PDF.
+- **Controlos do admin:** **Adiar**, **Fixar versão (pin)** por componente (`stack`/`models`/`content`) e **Desligar atualizações automáticas** (regista aviso explícito de que o administrador assume o risco de segurança). Atualizações `security_critical` respeitam janela/aprovação salvo cláusula contratual `emergency_window_contract`.
+- **Pull outbound-only (`aegisbox-update-pull.timer`):** a caixa liga sempre para fora via HTTPS (`update_server_url`; vazio = modo offline/USB) e valida a assinatura Ed25519 **antes** de descarregar qualquer artefacto.
+- **Rendezvous WireGuard efémero:** sem IP fixo, sem portas abertas na caixa do cliente (`ListenPort` proibido), `AllowedIPs` estritamente `/32`, chave privada X25519 única destruída no corte ou expiração, zero Tailscale/cloud de terceiros.
+- **Infraestrutura mínima do operador (`ops-vps/`, fora da caixa):** VPS UE (2 vCPU / 4 GB / 40 GB), hardening SSH/UFW, cerimónia Ed25519 com passphrase (`key-ceremony.py`), pipeline obrigatório `beta → stable` com retenção (`publish-release.py`) e monitor de VPS sem dados de clientes (`vps-monitor.py`).
