@@ -106,3 +106,29 @@ sudo ./scripts/configure-offline-firewall.sh --undo
 | Respostas bloqueadas por grounding | Comportamento esperado quando o modelo refere valor monetário ou diploma legal ausente nos trechos recuperados |
 | Queda de energia | Confirmar BIOS `Restore on AC Power Loss -> Power On` + estado de `systemctl status aegisbox.service` |
 | Checklist final de piloto | `./scripts/pilot-readiness-verify.sh` |
+
+---
+
+## 8. Atualizações Assinadas, Suporte Consentido, Alertas Opt-in e Relatório Mensal (Fase 9)
+
+Princípio inegociável: **o cliente puxa, o fornecedor nunca empurra às escondidas**. Sem telemetria por omissão, sem VPN permanente e sem conteúdo do cliente a sair da caixa.
+
+### 8.1 Atualizações Assinadas (Online e Pen USB)
+- **Assinatura (máquina do operador):** `python3 scripts/sign-update-package.py` gera manifestos JSON assinados com **Ed25519** + SHA-256 de cada artefacto (a chave privada nunca entra no repositório nem sai da máquina do operador).
+- **Tipos independentes:** `stack`, `models`, `content` (cláusulas/templates) e `key_rotation` (rotação de chave assinada pela chave antiga ativa).
+- **Canais:** `stable` (por omissão) e `beta` (pilotos voluntários).
+- **Janela e aprovação:** no Centro de Controlo → **Atualizações**, o administrador escolhe o canal, lê o changelog em português simples, aprova manualmente ou agenda uma janela de manutenção (mesmo pacotes `security_critical` respeitam a decisão do cliente).
+- **Importação offline (USB):** envie o pacote `.zip` assinado em **Atualizações**; o backend valida assinatura Ed25519, hashes SHA-256, proteção contra path traversal/symlinks/zip-bomb e executa exatamente o mesmo pipeline.
+- **Aplicação e rollback (Linux):** `scripts/apply-signed-update.sh` cria snapshot prévio, aplica o pacote, corre os 4 healthchecks (`api_ok`, `login_ok`, `rag_smoke_ok`, `backups_intact`) e executa rollback automático em caso de falha. *(Ainda por provar com contentores/imagens reais em mini-PC físico Debian 12/13.)*
+
+### 8.2 Diagnóstico sem Conteúdo e Sessão de Suporte Consentida
+- Em **Centro de Controlo → Suporte & Diagnóstico**:
+  - **Diagnóstico sem conteúdo:** gera pré-visualização JSON para revisão humana (versões, disco/RAM/CPU/temperatura se disponível, backups, atualizações, contagens e erros categóricos redigidos). Nunca inclui documentos, conversas, perguntas nem nomes de ficheiros.
+  - **Sessão temporária consentida:** gera código curto (validade 15/30/60 min, armazenado apenas como hash SHA-256), mostra faixa de sessão ativa na UI, permite **corte imediato** e audita criação, acesso, expiração e corte.
+
+### 8.3 Alertas Opt-in e Relatório Mensal Local
+- **Alertas de saúde:** desativados por omissão (`enabled: false`). Qualquer alteração de opt-in/out ou limiar é auditada. Regras exclusivamente de metadados: `backup_failed`, `disk_high` (`>85%`), `cert_expiring` (`<=30 dias`), `update_pending_stale` (`>30 dias`) e `healthcheck_failed`.
+- **Relatório mensal (1 página):** gerado localmente em **JSON**, **Markdown** ou **PDF** (uptime, backups, atualizações aplicadas, tamanho da memória corporativa, utilização agregada e incidentes). Enviar o relatório ao suporte é decisão exclusiva do cliente.
+
+### 8.4 Painel Local de Frota (`fleet-manager/`)
+- Ferramenta **fora da caixa do cliente** (não incluída em `compose.linux.yaml`), executada localmente pelo operador para importar apenas os JSONs de relatório mensal/diagnóstico enviados voluntariamente pelos clientes, rejeitando automaticamente chaves de conteúdo/segredos e exportando um painel HTML estático 100% offline.
