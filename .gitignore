@@ -24,6 +24,8 @@ node_modules/
 # Keys & certificates
 *.pem
 *.key
+*.ed25519.key
+update-signing-private.*
 *.p12
 *.pfx
 
