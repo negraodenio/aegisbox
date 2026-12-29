@@ -35,5 +35,9 @@ suporte.aegisbox.pt {
         respond "ok" 200
     }
 
+    handle /api/rendezvous/* {
+        reverse_proxy 127.0.0.1:8787
+    }
+
     respond "AegisBox Rendezvous Endpoint (no client data stored)" 200
 }

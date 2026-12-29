@@ -60,6 +60,7 @@ from .aegisbox.alerts_and_reports import (
     AlertsConfigManager,
     build_monthly_report_data,
     evaluate_health_alerts,
+    read_host_health_signals,
     render_monthly_report_markdown,
     render_monthly_report_pdf,
 )
@@ -1522,6 +1523,42 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             raise HTTPException(403, "Apenas administradores podem consultar o túnel de suporte.")
         return application.state.support_tunnel.get_status()
 
+    @application.post("/api/support/tunnel/open")
+    async def support_tunnel_open(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem abrir o túnel de suporte.")
+        raw = await request.body()
+        data = await json_body(request) if raw.strip() else {}
+        sup_status = application.state.support_manager.get_status()
+        active_sess = sup_status.get("active_session")
+        if not active_sess:
+            raise HTTPException(400, "Crie primeiro uma sessão de suporte consentida antes de abrir o túnel.")
+        broker_url = str(data.get("broker_url") or os.environ.get("AEGISBOX_RENDEZVOUS_BROKER_URL") or "").strip()
+        try:
+            if broker_url:
+                code_hash = application.state.support_manager.get_active_code_sha256(active_sess["id"])
+                if not code_hash:
+                    raise HTTPException(400, "Sessão ativa sem hash de código válido.")
+                return application.state.support_tunnel.open_consented_rendezvous(
+                    active_sess,
+                    code_sha256=code_hash,
+                    broker_url=broker_url,
+                    actor_id=user["id"],
+                )
+            endpoint = str(data.get("rendezvous_endpoint") or "").strip()
+            pubkey = str(data.get("rendezvous_pubkey") or "").strip()
+            return application.state.support_tunnel.open_tunnel(
+                active_sess,
+                rendezvous_endpoint=endpoint,
+                rendezvous_pubkey=pubkey,
+                actor_id=user["id"],
+            )
+        except (PermissionError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        except RuntimeError as exc:
+            raise HTTPException(502, str(exc)) from None
+
     @application.post("/api/support/tunnel/close")
     async def support_tunnel_close(request: Request):
         user = await require_workspace_user(request)
@@ -1537,8 +1574,16 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         resolve_verified_tenant(request, user)
         policy = application.state.alerts_manager.get_policy()
         health = read_host_health_metrics(settings.data_dir)
+        signals = read_host_health_signals(application.state.alerts_manager.alerts_dir)
         upd_status = application.state.update_manager.get_status()
-        return evaluate_health_alerts(policy=policy, health=health, update_status=upd_status)
+        return evaluate_health_alerts(
+            policy=policy,
+            health=health,
+            update_status=upd_status,
+            last_backup_ok=signals["last_backup_ok"],
+            cert_days_remaining=signals["cert_days_remaining"],
+            last_healthcheck_ok=signals["last_healthcheck_ok"],
+        )
 
     @application.patch("/api/support/alerts/policy")
     async def support_alerts_policy_patch(request: Request):
@@ -1559,8 +1604,16 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         health = read_host_health_metrics(settings.data_dir)
+        signals = read_host_health_signals(application.state.alerts_manager.alerts_dir)
         upd_status = application.state.update_manager.get_status()
-        return evaluate_health_alerts(policy=policy, health=health, update_status=upd_status)
+        return evaluate_health_alerts(
+            policy=policy,
+            health=health,
+            update_status=upd_status,
+            last_backup_ok=signals["last_backup_ok"],
+            cert_days_remaining=signals["cert_days_remaining"],
+            last_healthcheck_ok=signals["last_healthcheck_ok"],
+        )
 
     @application.get("/api/support/monthly-report")
     async def support_monthly_report(request: Request, format: str = "json", month: str = ""):

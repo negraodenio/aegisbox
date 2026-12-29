@@ -19,6 +19,31 @@ done
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DEST="${BACKUP_BASE}/${STAMP}"
 
+report_backup_status() {
+  local ok_val="$1"
+  local ts
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" exec -T talk_data python -c "
+import json, os
+from pathlib import Path
+p = Path('/data/support/host_health.json')
+p.parent.mkdir(parents=True, exist_ok=True)
+data = {}
+if p.is_file():
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+    except Exception:
+        data = {}
+data['last_backup_ok'] = (${ok_val} == 1)
+data['last_backup_at'] = '${ts}'
+tmp = p.with_suffix('.tmp')
+tmp.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+os.replace(tmp, p)
+" >/dev/null 2>&1 || true
+}
+
+trap 'report_backup_status 0' ERR
+
 mkdir -p "${DEST}/volumes" "${DEST}/db"
 chmod 0700 "${BACKUP_BASE}" "${DEST}"
 
@@ -78,3 +103,6 @@ if [[ "${KEEP_COUNT}" =~ ^[0-9]+$ ]] && [[ "${KEEP_COUNT}" -ge 1 ]]; then
     echo "[retention] Removido backup antigo: ${item}"
   done
 fi
+
+trap - ERR
+report_backup_status 1

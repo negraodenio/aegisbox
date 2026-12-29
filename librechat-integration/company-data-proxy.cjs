@@ -126,6 +126,7 @@ const ROUTES = [
   [/^\/support\/sessions\/access$/, ['POST']],
   [/^\/support\/sessions\/sup-[a-fA-F0-9]{12}\/revoke$/, ['POST']],
   [/^\/support\/tunnel$/, ['GET']],
+  [/^\/support\/tunnel\/open$/, ['POST']],
   [/^\/support\/tunnel\/close$/, ['POST']],
   [/^\/support\/alerts$/, ['GET']],
   [/^\/support\/alerts\/policy$/, ['PATCH']],

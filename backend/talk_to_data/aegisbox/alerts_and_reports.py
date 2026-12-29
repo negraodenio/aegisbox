@@ -50,6 +50,45 @@ def _parse_iso(ts: Any) -> datetime | None:
         return None
 
 
+def read_host_health_signals(support_dir: Path) -> dict[str, Any]:
+    """Read host-written backup/TLS/healthcheck signals from `<support_dir>/host_health.json`."""
+    empty: dict[str, Any] = {
+        "last_backup_ok": None,
+        "last_backup_at": None,
+        "cert_days_remaining": None,
+        "cert_checked_at": None,
+        "last_healthcheck_ok": None,
+        "last_healthcheck_at": None,
+    }
+    path = Path(support_dir) / "host_health.json"
+    if not path.is_file():
+        return empty
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return empty
+    except (OSError, ValueError):
+        return empty
+
+    def _opt_bool(v: Any) -> bool | None:
+        return v if isinstance(v, bool) else None
+
+    def _opt_int(v: Any) -> int | None:
+        return int(v) if isinstance(v, int) and not isinstance(v, bool) else None
+
+    def _opt_str(v: Any) -> str | None:
+        return v.strip() if isinstance(v, str) and v.strip() else None
+
+    return {
+        "last_backup_ok": _opt_bool(raw.get("last_backup_ok")),
+        "last_backup_at": _opt_str(raw.get("last_backup_at")),
+        "cert_days_remaining": _opt_int(raw.get("cert_days_remaining")),
+        "cert_checked_at": _opt_str(raw.get("cert_checked_at")),
+        "last_healthcheck_ok": _opt_bool(raw.get("last_healthcheck_ok")),
+        "last_healthcheck_at": _opt_str(raw.get("last_healthcheck_at")),
+    }
+
+
 def _read_or_create_fingerprint(alerts_dir: Path) -> str:
     alerts_dir.mkdir(parents=True, exist_ok=True)
     fp_path = alerts_dir / "appliance_id.txt"
@@ -352,11 +391,15 @@ def build_monthly_report_data(
     snapshots = upd_status.get("snapshots") or []
 
     health = read_host_health_metrics(getattr(settings, "data_dir", Path(".")))
+    signals = read_host_health_signals(alerts_manager.alerts_dir)
     policy = alerts_manager.get_policy()
     alerts_eval = evaluate_health_alerts(
         policy=policy,
         health=health,
         update_status=upd_status,
+        last_backup_ok=signals["last_backup_ok"],
+        cert_days_remaining=signals["cert_days_remaining"],
+        last_healthcheck_ok=signals["last_healthcheck_ok"],
         now_dt=now,
     )
 

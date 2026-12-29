@@ -390,6 +390,19 @@ class SupportSessionManager:
             })
             return {"session": self._public_session(entry), "temporary_code": code}
 
+    def get_active_code_sha256(self, session_id: str) -> str | None:
+        """Return only the SHA-256 hash of an active session for rendezvous broker pairing (internal use)."""
+        with self._lock:
+            now = self._now_fn()
+            data = self._load()
+            if self._expire_stale(data, now):
+                self._save(data)
+            target = next(
+                (s for s in data.get("sessions", []) if s.get("id") == session_id and s.get("status") == "active"),
+                None,
+            )
+            return str(target["code_sha256"]) if target and target.get("code_sha256") else None
+
     def revoke_session(self, session_id: str, *, actor_id: str, reason: str = "admin_cut") -> dict[str, Any]:
         with self._lock:
             now = self._now_fn()
