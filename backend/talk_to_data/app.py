@@ -7,10 +7,12 @@ import json
 import os
 from pathlib import Path
 import re
+import tempfile
 import time
 import unicodedata
 from urllib.parse import unquote, urlsplit
 import uuid
+import zipfile
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -54,6 +56,8 @@ from .aegisbox.sovereignty import (
     VERIFICATION_VALUES,
     collect_sovereignty_snapshot,
 )
+from .aegisbox.update_manifest import TrustedKeyRing, UpdateVerificationError
+from .aegisbox.update_manager import UpdateManager, run_healthchecks
 from .auth import Auth, COOKIE
 from .catalog import Catalog, public_document
 from .config import Settings
@@ -111,7 +115,7 @@ class BodyLimitMiddleware:
             return await self.app(scope, receive, send)
         path = scope["path"]
         method = scope["method"]
-        if path == "/api/documents" and method == "POST":
+        if path in ("/api/documents", "/api/updates/import-usb") and method == "POST":
             limit = 105 * 1024 * 1024
         elif (
             (path in ("/api/documents/generate", "/api/documents/export-docx", "/api/documents/export-pdf") and method == "POST")
@@ -332,7 +336,45 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         application.state.auth = auth
         application.state.upstream = upstream
         application.state.worker = worker
+        env_keyring_path = os.environ.get("AEGISBOX_UPDATE_KEYRING_PATH", "").strip()
+        default_kr_path = settings.data_dir / "updates" / "keyring.json"
+        loaded_keyring = None
+        if env_keyring_path and Path(env_keyring_path).is_file():
+            loaded_keyring = TrustedKeyRing.from_file(Path(env_keyring_path))
+        elif default_kr_path.is_file():
+            loaded_keyring = TrustedKeyRing.from_file(default_kr_path)
+
+        def _update_audit(action: str, actor_id: str, metadata: dict) -> None:
+            if read_only_mode:
+                return
+            repo.append_audit(
+                source="updates",
+                category="signed_updates",
+                action=action,
+                resource=str(metadata.get("package_id") or metadata.get("snapshot_id") or "policy"),
+                actor_id=actor_id,
+                result="success" if action not in {"update_rejected", "update_rolled_back"} else "warning",
+                correlation_id="upd-" + uuid.uuid4().hex[:12],
+                metadata=metadata,
+                tenant_id=settings.namespace,
+            )
+
+        def _update_healthchecks() -> dict:
+            return run_healthchecks({
+                "api_ok": lambda: (bool(application.state.ready), "ready" if application.state.ready else "not ready"),
+                "login_ok": lambda: (auth is not None, "auth subsystem active"),
+                "rag_smoke_ok": lambda: (upstream is not None and bool(settings.rag_url), "rag endpoint configured"),
+                "backups_intact": lambda: ((settings.data_dir / "catalog.sqlite3").is_file(), "catalog sqlite intact"),
+            })
+
+        update_manager = UpdateManager(
+            settings.data_dir / "updates",
+            keyring=loaded_keyring,
+            healthcheck_runner=_update_healthchecks,
+            audit_callback=_update_audit,
+        )
         application.state.control_center = control_center
+        application.state.update_manager = update_manager
         application.state.read_only_mode = read_only_mode
         if not read_only_mode:
             if getattr(settings, "tenancy_mode", "single-tenant") == "multi-tenant":
@@ -1154,6 +1196,140 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             media_type="application/pdf",
             headers={"Content-Disposition": f'attachment; filename="{certificate_id}.pdf"'},
         )
+
+    def _extract_usb_zip(raw_bytes: bytes, dest_dir: Path) -> None:
+        max_files = 200
+        max_total_bytes = 100 * 1024 * 1024
+        if not raw_bytes or not zipfile.is_zipfile(BytesIO(raw_bytes)):
+            raise HTTPException(400, "O ficheiro carregado não é um arquivo .zip válido.")
+        root_resolved = dest_dir.resolve()
+        total_uncompressed = 0
+        with zipfile.ZipFile(BytesIO(raw_bytes)) as zf:
+            infos = zf.infolist()
+            if len(infos) > max_files:
+                raise HTTPException(400, f"Pacote .zip excede o limite de {max_files} ficheiros.")
+            for info in infos:
+                name = info.filename
+                if not name or "\x00" in name or "\\" in name or name.startswith("/"):
+                    raise HTTPException(400, "Pacote .zip contém caminho inseguro.")
+                if re.match(r"^[a-zA-Z]:", name) or any(part == ".." for part in name.split("/")):
+                    raise HTTPException(400, "Path traversal detetado no pacote .zip.")
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise HTTPException(400, "Symlinks não são permitidos no pacote .zip.")
+                total_uncompressed += info.file_size
+                if total_uncompressed > max_total_bytes:
+                    raise HTTPException(400, "Tamanho descomprimido do pacote excede o limite permitido (100 MiB).")
+                target = (dest_dir / name).resolve()
+                try:
+                    target.relative_to(root_resolved)
+                except ValueError:
+                    raise HTTPException(400, "Ficheiro escapa do diretório do pacote .zip.") from None
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, target.open("wb") as dst:
+                        while True:
+                            chunk = src.read(65536)
+                            if not chunk:
+                                break
+                            dst.write(chunk)
+
+    def _require_updates_admin(user: dict) -> None:
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem gerir atualizações assinadas.")
+
+    @application.get("/api/updates/status")
+    async def updates_status(request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        return application.state.update_manager.get_status()
+
+    @application.patch("/api/updates/policy")
+    async def updates_policy(request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        data = await json_body(request)
+        try:
+            return application.state.update_manager.set_policy(
+                channel=data.get("channel"),
+                approval_mode=data.get("approval_mode"),
+                maintenance_window=data.get("maintenance_window"),
+                actor_id=user["id"],
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @application.post("/api/updates/import-usb")
+    async def updates_import_usb(request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(400, "Envie o ficheiro .zip assinado no campo 'file'.")
+        raw = await upload.read()
+        with tempfile.TemporaryDirectory(prefix="aegisbox_usb_") as tmp_dir:
+            bundle_dir = Path(tmp_dir)
+            _extract_usb_zip(raw, bundle_dir)
+            # Support zips that wrap files in a single top-level folder
+            effective_dir = bundle_dir
+            if not (bundle_dir / "manifest.signed.json").is_file():
+                children = [p for p in bundle_dir.iterdir() if p.is_dir()]
+                if len(children) == 1 and (children[0] / "manifest.signed.json").is_file():
+                    effective_dir = children[0]
+            try:
+                staged = application.state.update_manager.stage_bundle(
+                    effective_dir,
+                    source="usb",
+                    actor_id=user["id"],
+                )
+            except UpdateVerificationError as exc:
+                raise HTTPException(400, f"[{exc.code}] {exc.message}") from None
+        return {"staged": staged}
+
+    @application.post("/api/updates/pending/{package_id}/schedule")
+    async def updates_schedule_pending(package_id: str, request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        data = await json_body(request)
+        sched = str(data.get("scheduled_for") or "").strip()
+        if not sched:
+            raise HTTPException(400, "Indique a data/janela de agendamento.")
+        try:
+            return {"pending": application.state.update_manager.schedule_pending(package_id, sched, actor_id=user["id"])}
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
+
+    @application.post("/api/updates/pending/{package_id}/approve")
+    async def updates_approve_pending(package_id: str, request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        try:
+            return application.state.update_manager.approve_and_apply(package_id, actor_id=user["id"])
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
+        except UpdateVerificationError as exc:
+            raise HTTPException(400, f"[{exc.code}] {exc.message}") from None
+
+    @application.post("/api/updates/rollback/{snapshot_id}")
+    async def updates_rollback_snapshot(snapshot_id: str, request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        try:
+            return application.state.update_manager.rollback_to_snapshot(snapshot_id, actor_id=user["id"])
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from None
+
+    @application.post("/api/updates/notices/{notice_id}/ack")
+    async def updates_ack_notice(notice_id: str, request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        try:
+            return application.state.update_manager.acknowledge_notice(notice_id, actor_id=user["id"])
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
 
     @application.get("/api/control-center")
     async def control_center_snapshot(request: Request):

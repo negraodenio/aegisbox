@@ -917,4 +917,88 @@ describe('ControlCenter v1.0 sections & auth states', () => {
     fireEvent.change(screen.getByLabelText('Filtrar grafo por documento'), { target: { value: 'doc-fin' } });
     await waitFor(() => expect(calledUrls.some((u) => u.includes('/knowledge/statistics?group_id=grp-fin&document_id=doc-fin'))).toBe(true));
   });
+
+  it('allows ADMIN to manage signed updates channel, changelog PT, schedule, approve, and USB import', async () => {
+    const updatesPayload = {
+      channel: 'stable',
+      approval_mode: 'manual',
+      maintenance_window: 'Domingo 03:00',
+      current_versions: { stack: '2.2.0', models: '2.2.0', content: '2.2.0' },
+      active_key_ids: ['root-2026'],
+      snapshots: ['snap-20261229-aaaaaa'],
+      pending: [
+        {
+          package_id: 'usb-content-2.2.1',
+          package_type: 'content',
+          version: '2.2.1',
+          channel: 'stable',
+          changelog_pt: 'Atualização simples de cláusulas RGPD/NIS2.',
+          security_critical: true,
+          reboot_required: false,
+          min_source_version: '2.2.0',
+          source: 'usb',
+          artifacts_count: 1,
+          staged_at: '2026-12-29T10:00:00Z',
+          status: 'pending_approval',
+        },
+      ],
+      history: [
+        {
+          id: 'upd-1',
+          status: 'rolled_back',
+          package_type: 'stack',
+          attempted_version: '2.3.0',
+          snapshot_id: 'snap-20261229-aaaaaa',
+          source: 'online',
+          error: 'rag_smoke_ok falhou',
+          timestamp: '2026-12-28T03:00:00Z',
+        },
+      ],
+      admin_notices: [
+        {
+          id: 'ntc-0123456789',
+          severity: 'critical',
+          title: 'Rollback automático aplicado (stack 2.3.0)',
+          message: 'Revertido automaticamente para v2.2.0.',
+          created_at: '2026-12-28T03:00:00Z',
+          acknowledged: false,
+        },
+      ],
+    };
+    const snapshot = sampleSnapshot();
+    const calls: Array<{ url: string; method: string }> = [];
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method || 'GET' });
+      if (url.includes('/updates/status')) {
+        return { ok: true, json: async () => updatesPayload };
+      }
+      if (url.includes('/updates/policy')) {
+        return { ok: true, json: async () => ({ ...updatesPayload, channel: 'beta' }) };
+      }
+      if (url.includes('/updates/pending/usb-content-2.2.1/schedule')) {
+        return { ok: true, json: async () => ({ pending: updatesPayload.pending[0] }) };
+      }
+      if (url.includes('/updates/pending/usb-content-2.2.1/approve')) {
+        return { ok: true, json: async () => ({ status: 'applied', current_version: '2.2.1' }) };
+      }
+      if (url.includes('/updates/notices/ntc-0123456789/ack')) {
+        return { ok: true, json: async () => ({ ...updatesPayload, admin_notices: [] }) };
+      }
+      return { ok: true, json: async () => snapshot };
+    });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Atualizações/i }));
+    expect(await screen.findByText('Atualização simples de cláusulas RGPD/NIS2.')).toBeInTheDocument();
+    expect(screen.getByText('Rollback automático aplicado (stack 2.3.0)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Importar pacote USB assinado')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Canal de atualizações'), { target: { value: 'beta' } });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar política/i }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/updates/policy') && c.method === 'PATCH')).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: /Aprovar e instalar/i }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/updates/pending/usb-content-2.2.1/approve'))).toBe(true));
+  });
 });

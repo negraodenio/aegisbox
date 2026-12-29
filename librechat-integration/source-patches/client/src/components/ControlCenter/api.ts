@@ -228,6 +228,114 @@ export async function runGraphRagSearch(query: string, strategy = 'AUTO', domain
   }>(response, 'Falha na pesquisa GraphRAG');
 }
 
+export async function fetchUpdatesStatus() {
+  const response = await request.authenticatedFetch('/api/company-data/updates/status', {
+    method: 'GET',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library' },
+  });
+  return handleResponse<import('./types').UpdatesStatusData>(
+    response,
+    'Falha ao consultar estado das atualizações assinadas',
+  );
+}
+
+export async function updateUpdatesPolicy(payload: {
+  channel?: string;
+  approval_mode?: string;
+  maintenance_window?: string;
+}) {
+  const response = await request.authenticatedFetch('/api/company-data/updates/policy', {
+    method: 'PATCH',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<import('./types').UpdatesStatusData>(
+    response,
+    'Falha ao guardar política de atualizações',
+  );
+}
+
+export async function importUsbUpdatePackage(file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await request.authenticatedFetch('/api/company-data/updates/import-usb', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library' },
+    body: form,
+  });
+  return handleResponse<{ staged: import('./types').PendingUpdateRecord }>(
+    response,
+    'Falha na verificação do pacote USB',
+  );
+}
+
+export async function schedulePendingUpdate(packageId: string, scheduledFor: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/updates/pending/${encodeURIComponent(packageId)}/schedule`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scheduled_for: scheduledFor }),
+    },
+  );
+  return handleResponse<{ pending: import('./types').PendingUpdateRecord }>(
+    response,
+    'Falha ao agendar atualização',
+  );
+}
+
+export async function approvePendingUpdate(packageId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/updates/pending/${encodeURIComponent(packageId)}/approve`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+  );
+  return handleResponse<{ status: string; current_version?: string; error?: string }>(
+    response,
+    'Falha ao aplicar atualização',
+  );
+}
+
+export async function rollbackUpdateSnapshot(snapshotId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/updates/rollback/${encodeURIComponent(snapshotId)}`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+  );
+  return handleResponse<{ status: string; snapshot_id: string }>(
+    response,
+    'Falha ao executar rollback para o snapshot',
+  );
+}
+
+export async function acknowledgeUpdateNotice(noticeId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/updates/notices/${encodeURIComponent(noticeId)}/ack`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+  );
+  return handleResponse<import('./types').UpdatesStatusData>(
+    response,
+    'Falha ao reconhecer aviso',
+  );
+}
+
 export async function fetchKnowledgeGraph(filters?: { documentId?: string; groupId?: string }) {
   const params = new URLSearchParams();
   if (filters?.groupId) {

@@ -113,6 +113,12 @@ const ROUTES = [
   [/^\/users\/[a-fA-F0-9]{24}$/, ['DELETE']],
   [/^\/users\/[a-fA-F0-9]{24}\/role$/, ['PATCH']],
   [/^\/users\/[a-fA-F0-9]{24}\/(?:suspend|conversations-export)$/, ['POST']],
+  [/^\/updates\/status$/, ['GET']],
+  [/^\/updates\/policy$/, ['PATCH']],
+  [/^\/updates\/import-usb$/, ['POST']],
+  [/^\/updates\/pending\/[a-zA-Z0-9][a-zA-Z0-9._-]{2,95}\/(?:schedule|approve)$/, ['POST']],
+  [/^\/updates\/rollback\/snap-[a-zA-Z0-9-]{8,40}$/, ['POST']],
+  [/^\/updates\/notices\/ntc-[a-fA-F0-9]{10}\/ack$/, ['POST']],
 ];
 const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'content-length', 'cache-control'];
 const MESSAGES = {

@@ -37,6 +37,7 @@ import ModelsSection from './sections/ModelsSection';
 import OverviewSection from './sections/OverviewSection';
 import SecuritySection from './sections/SecuritySection';
 import SovereigntySection from './sections/SovereigntySection';
+import UpdatesSection from './sections/UpdatesSection';
 import UsersSection from './sections/UsersSection';
 import type { AuditData, ControlCenterSnapshot, ControlCenterTab } from './types';
 
@@ -58,6 +59,7 @@ const BASE_TABS: Array<{
   { id: 'overview', label: 'Visão Geral', group: 'plataforma', icon: Activity },
   { id: 'infrastructure', label: 'Infraestrutura', group: 'plataforma', icon: Server },
   { id: 'models', label: 'Modelos IA', group: 'plataforma', icon: Cpu },
+  { id: 'updates', label: 'Atualizações', group: 'plataforma', icon: Download, adminOnly: true },
   { id: 'knowledge', label: 'Conhecimento & RAG', group: 'conhecimento', icon: Database },
   { id: 'adaptive-ingestion', label: 'Ingestão Adaptativa', group: 'conhecimento', icon: Activity },
   { id: 'knowledge-graph', label: 'Grafo de Conhecimento', group: 'conhecimento', icon: Network },
@@ -356,6 +358,7 @@ export default function ControlCenter() {
                   />
                 )}
                 {activeTab === 'users' && isAdminUser && <UsersSection />}
+                {activeTab === 'updates' && isAdminUser && <UpdatesSection />}
 
                 <footer className="text-text-secondary flex flex-wrap items-center justify-between gap-2 pb-4 text-xs">
                   <span className="flex items-center gap-2">

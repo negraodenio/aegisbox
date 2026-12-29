@@ -11,7 +11,8 @@ export type ControlCenterTab =
   | 'compliance'
   | 'sovereignty'
   | 'audit'
-  | 'users';
+  | 'users'
+  | 'updates';
 
 export interface ManagedUser {
   id: string;
@@ -35,6 +36,66 @@ export interface UserInviteRecord {
   created_by: string;
   created_at: string;
   accepted_at?: string | null;
+}
+
+export interface UpdateNoticeRecord {
+  id: string;
+  severity: 'info' | 'warning' | 'critical' | string;
+  title: string;
+  message: string;
+  created_at: string;
+  acknowledged: boolean;
+}
+
+export interface PendingUpdateRecord {
+  package_id: string;
+  package_type: 'stack' | 'models' | 'content' | 'key_rotation' | string;
+  version: string;
+  channel: 'stable' | 'beta' | string;
+  changelog_pt: string;
+  security_critical: boolean;
+  reboot_required: boolean;
+  min_source_version: string;
+  source: 'online' | 'usb' | string;
+  artifacts_count: number;
+  staged_at: string;
+  scheduled_for?: string | null;
+  status: string;
+}
+
+export interface UpdateHistoryRecord {
+  id: string;
+  status: 'applied' | 'rolled_back' | 'rejected' | 'key_rotated' | string;
+  package_id?: string;
+  package_type?: string;
+  from_version?: string;
+  version?: string;
+  attempted_version?: string;
+  snapshot_id?: string;
+  source?: string;
+  actor_id?: string;
+  error?: string;
+  error_code?: string;
+  timestamp: string;
+}
+
+export interface UpdatesStatusData {
+  channel: 'stable' | 'beta' | string;
+  approval_mode: 'manual' | 'window' | string;
+  maintenance_window: string;
+  current_versions: {
+    stack: string;
+    models: string;
+    content: string;
+    [k: string]: string;
+  };
+  active_key_ids: string[];
+  snapshots: string[];
+  pending: PendingUpdateRecord[];
+  history: UpdateHistoryRecord[];
+  admin_notices: UpdateNoticeRecord[];
+  last_check_at?: string | null;
+  last_update_at?: string | null;
 }
 
 export interface AccessGroupRecord {
