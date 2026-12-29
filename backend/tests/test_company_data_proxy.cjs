@@ -649,3 +649,45 @@ test('accepts matching-port loopback alias (127.0.0.1 <-> localhost) and rejects
   });
   assert.equal(badPort.status, 403);
 });
+
+test('v2.1.4 document editing, versioning, PDF, redline and client template routes are allowlisted cleanly', async (t) => {
+  const env = await start(t, echo);
+  const allowed = [
+    ['POST', '/documents/export-pdf'],
+    ['POST', '/documents/compare-redline-docx'],
+    ['GET', `/documents/${ID}/validation-export?format=pdf`],
+    ['GET', `/documents/${ID}/validation-export?format=redline_docx`],
+    ['GET', `/documents/${ID}/content`],
+    ['PUT', `/documents/${ID}/content`],
+    ['GET', `/documents/${ID}/versions`],
+    ['POST', `/documents/${ID}/versions/1/restore`],
+    ['GET', `/documents/${ID}/placeholders`],
+    ['POST', `/documents/${ID}/fill-template`],
+  ];
+  for (const [method, path] of allowed) {
+    const resp = await request(env.port, { method, path, headers: MUTATION });
+    assert.equal(resp.status, 200, `${method} ${path}`);
+  }
+  const wrongMethods = [
+    ['DELETE', `/documents/${ID}/content`],
+    ['GET', '/documents/export-pdf'],
+    ['GET', '/documents/compare-redline-docx'],
+    ['POST', `/documents/${ID}/versions`],
+    ['GET', `/documents/${ID}/versions/1/restore`],
+    ['POST', `/documents/${ID}/placeholders`],
+    ['GET', `/documents/${ID}/fill-template`],
+  ];
+  for (const [method, path] of wrongMethods) {
+    assert.equal((await request(env.port, { method, path, headers: MUTATION })).status, 405, `${method} ${path}`);
+  }
+  // Content write limit raised to 512 KiB while ordinary routes stay at 128 KiB
+  const bigBody = Buffer.alloc(256 * 1024, 'a');
+  assert.equal(
+    (await request(env.port, { method: 'PUT', path: `/documents/${ID}/content`, headers: { ...MUTATION, 'content-length': String(bigBody.length) }, body: bigBody })).status,
+    200,
+  );
+  assert.equal(
+    (await request(env.port, { method: 'PUT', path: `/documents/${ID}/content`, headers: { ...MUTATION, 'content-length': String(512 * 1024 + 1) } })).status,
+    413,
+  );
+});

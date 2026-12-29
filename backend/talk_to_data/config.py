@@ -43,6 +43,10 @@ class Settings:
     max_file_bytes: int = 10 * 1024 * 1024
     max_documents: int = 200
     max_batch: int = 10
+    ollama_num_ctx: int = 4096
+    ollama_num_predict: int = 512
+    rag_top_k: int = 4
+    stream_responses: bool = False
     session_seconds: int = 3600
     retrieval_distance: float = 0.65  # Initial cosine-distance heuristic, NOT a probability.
     legacy_auth_enabled: bool = False  # Compatibility tests only; integrated UI uses LibreChat bearer.
@@ -131,6 +135,12 @@ class Settings:
                 or os.environ.get("AEGISBOX_DEPLOYMENT_PROFILE", "economy").strip()
                 or "economy"
             ),
+            max_file_bytes=max(1, min(int(os.environ.get("TTD_MAX_FILE_MB", "10")), 100)) * 1024 * 1024,
+            max_documents=max(50, min(int(os.environ.get("TTD_MAX_DOCUMENTS", "200")), 5000)),
+            ollama_num_ctx=max(2048, min(int(os.environ.get("OLLAMA_NUM_CTX", "4096")), 16384)),
+            ollama_num_predict=max(256, min(int(os.environ.get("OLLAMA_NUM_PREDICT", "512")), 2048)),
+            rag_top_k=max(2, min(int(os.environ.get("RAG_TOP_K", "4")), 8)),
+            stream_responses=os.environ.get("TTD_TRUE_STREAMING", "false").strip().lower() == "true",
             legacy_auth_enabled=os.environ.get("TTD_ENABLE_LEGACY_AUTH", "false").lower() == "true",
             strict_tenant_membership=tenancy_mode == "multi-tenant",
             tenancy_mode=tenancy_mode,

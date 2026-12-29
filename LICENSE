@@ -1,0 +1,28 @@
+AegisBox Europe — Proprietary / Commercial Pilot License
+Copyright (c) 2026 AegisBox Europe. All rights reserved.
+
+This repository contains proprietary AegisBox Europe source code, workflows,
+templates, scripts, and documentation.
+
+1. Scope of Evaluation & Pilot Use
+   No right is granted to redistribute, resell, sublicense, or offer this
+   software as a hosted/SaaS service without a separate written commercial
+   license agreement with AegisBox Europe.
+
+2. Third-Party Components
+   Third-party software, container images, fonts, and AI models referenced or
+   integrated by this package (including LibreChat under the MIT License,
+   PostgreSQL/pgvector, Ollama, Caddy, security scanners, and Apache 2.0
+   language models) remain governed by their respective upstream licenses.
+   See THIRD_PARTY_NOTICES.md and librechat-integration/LICENSE-LibreChat.txt.
+
+3. No Legal Advice Warranty
+   Generated drafts, compliance applicability assessments, redline outputs,
+   and RAG answers are decision-support aids only. They do not constitute
+   legal advice, regulatory certification, or a substitute for qualified
+   human legal/compliance review.
+
+4. Disclaimer
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.

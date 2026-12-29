@@ -3,7 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Building2,
   Download,
+  Edit3,
   FilePlus2,
+  FileText,
   Files,
   FolderLock,
   GitCompare,
@@ -44,7 +46,14 @@ import {
   updatedDate,
 } from './presentation';
 import useLibrary from './useLibrary';
-import { CompareModal, DocumentStudioModal, ValidationModal, XrayModal } from './Workspace';
+import {
+  ClientTemplateModal,
+  CompareModal,
+  DocumentEditorModal,
+  DocumentStudioModal,
+  ValidationModal,
+  XrayModal,
+} from './Workspace';
 
 /** Root já exige autenticação. A key também isola estado local quando a conta muda. */
 export default function CompanyDocuments() {
@@ -78,6 +87,8 @@ export function CompanyLibrary({ userId }: { userId: string }) {
   const [compareOpen, setCompareOpen] = useState(initialAction === 'compare');
   const [validateDoc, setValidateDoc] = useState<CompanyDocument | null>(null);
   const [xrayDoc, setXrayDoc] = useState<CompanyDocument | null>(null);
+  const [editDoc, setEditDoc] = useState<CompanyDocument | null>(null);
+  const [templateDoc, setTemplateDoc] = useState<CompanyDocument | null>(null);
   const { access, documents, upload, retry, remove, download } = library;
   const canManage = access.isSuccess && access.data.can_manage === true;
   const canUploadPersonal = access.isSuccess && access.data.can_upload_personal === true;
@@ -601,6 +612,11 @@ export function CompanyLibrary({ userId }: { userId: string }) {
                         <div className="min-w-0 flex-1 basis-44">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="font-medium break-words">{document.name}</h3>
+                            {(document.version_number ?? 1) > 1 && (
+                              <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                                v{document.version_number}
+                              </span>
+                            )}
                             <span
                               className={cn(
                                 'rounded-full border px-2 py-0.5 text-[11px] font-medium',
@@ -684,6 +700,28 @@ export function CompanyLibrary({ userId }: { userId: string }) {
                                 <ShieldCheck className="size-4" aria-hidden="true" />
                                 Validar Compliance
                               </Button>
+                              {/\.(md|txt|docx)$/i.test(document.name) && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`Editar ${document.name}`}
+                                  onClick={() => setEditDoc(document)}
+                                >
+                                  <Edit3 className="size-4" aria-hidden="true" />
+                                  {canManageRow ? 'Editar / Versões' : 'Ver / Versões'}
+                                </Button>
+                              )}
+                              {/\.docx$/i.test(document.name) && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`Preencher modelo ${document.name}`}
+                                  onClick={() => setTemplateDoc(document)}
+                                >
+                                  <FileText className="size-4" aria-hidden="true" />
+                                  Preencher
+                                </Button>
+                              )}
                             </>
                           )}
                           <Button
@@ -748,6 +786,21 @@ export function CompanyLibrary({ userId }: { userId: string }) {
         />
       )}
       {validateDoc && <ValidationModal doc={validateDoc} onClose={() => setValidateDoc(null)} />}
+      {editDoc && (
+        <DocumentEditorModal
+          doc={editDoc}
+          onClose={() => setEditDoc(null)}
+          onSaved={() => void documents.refetch()}
+        />
+      )}
+      {templateDoc && (
+        <ClientTemplateModal
+          doc={templateDoc}
+          canManage={canManage}
+          onClose={() => setTemplateDoc(null)}
+          onSaved={() => void documents.refetch()}
+        />
+      )}
       {studioOpen && (
         <DocumentStudioModal
           canManage={canManage}

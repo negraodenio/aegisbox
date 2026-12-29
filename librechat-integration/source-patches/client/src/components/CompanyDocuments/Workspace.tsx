@@ -10,7 +10,10 @@ import {
   Eye,
   FileText,
   GitCompare,
+  History,
   RefreshCw,
+  RotateCcw,
+  Save,
   Scale,
   ScanSearch,
   ShieldAlert,
@@ -30,7 +33,9 @@ import type {
   CompanyDocument,
   CompareResponse,
   ComplianceAssessment,
+  DocumentContentResponse,
   DocumentTemplate,
+  DocumentVersionInfo,
   DocumentXrayResponse,
   GenerateDraftResponse,
   StudioFramework,
@@ -173,10 +178,12 @@ export function ValidationModal({ doc, onClose }: { doc: CompanyDocument; onClos
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.id]);
 
-  const download = async (format: 'docx' | 'md') => {
+  const download = async (format: 'docx' | 'md' | 'pdf' | 'redline_docx') => {
     try {
       const blob = await companyApi.downloadValidationReport(doc.id, format);
-      saveBlob(blob, `validacao_${safeName(doc.name.replace(/\.[^.]+$/, ''))}.${format}`);
+      const ext = format === 'redline_docx' ? 'docx' : format;
+      const prefix = format === 'redline_docx' ? 'redline_validacao' : 'validacao';
+      saveBlob(blob, `${prefix}_${safeName(doc.name.replace(/\.[^.]+$/, ''))}.${ext}`);
     } catch (e) {
       setError(errMsg(e));
     }
@@ -218,10 +225,17 @@ export function ValidationModal({ doc, onClose }: { doc: CompanyDocument; onClos
             </Button>
           </div>
           {data && !busy && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" onClick={() => void download('docx')}>
                 <Download className="size-3.5" aria-hidden="true" />
-                Exportar Parecer (.DOCX)
+                Parecer (.DOCX)
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void download('redline_docx')}>
+                <GitCompare className="size-3.5" aria-hidden="true" />
+                Redline Word
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void download('pdf')}>
+                (.PDF)
               </Button>
               <Button size="sm" variant="outline" onClick={() => void download('md')}>
                 (.MD)
@@ -541,11 +555,59 @@ export function DocumentStudioModal({
 
   const activeContent = editedContent || draft?.content || '';
 
+  const saveDraft = async (save: 'personal' | 'corporate') => {
+    if (!draft) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await companyApi.generateDraft({
+        template_id: draft.template_id,
+        title: title || draft.title,
+        company_name: company,
+        counterparty,
+        objective,
+        duration_or_value: duration,
+        extra_notes: notes,
+        frameworks: selectedFw,
+        use_ai: false,
+        edited_content: activeContent,
+        save_scope: save,
+      });
+      setDraft(res);
+      setEditedContent(res.content);
+      setMessage(
+        save === 'personal'
+          ? 'Texto exato guardado em Meus Documentos. Será indexado automaticamente.'
+          : 'Texto exato guardado na Base Corporativa. Será indexado automaticamente.',
+      );
+      onSaved();
+    } catch (e) {
+      setError(
+        e instanceof Error && e.name === 'CompanyApiError'
+          ? 'Não foi possível guardar o documento. Verifique os dados e as permissões.'
+          : errMsg(e),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const downloadDocx = async () => {
     if (!draft) return;
     try {
       const blob = await companyApi.exportDocx(draft.title, activeContent);
       saveBlob(blob, draft.suggested_docx_filename);
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const downloadPdf = async () => {
+    if (!draft) return;
+    try {
+      const blob = await companyApi.exportPdf(draft.title, activeContent);
+      saveBlob(blob, draft.suggested_filename.replace(/\.md$/i, '.pdf'));
     } catch (e) {
       setError(errMsg(e));
     }
@@ -696,27 +758,30 @@ export function DocumentStudioModal({
                       <Download className="size-3.5" aria-hidden="true" />
                       Baixar Word (.DOCX)
                     </Button>
+                    <Button size="sm" variant="outline" onClick={() => void downloadPdf()}>
+                      PDF
+                    </Button>
                     <Button size="sm" variant="outline" onClick={downloadMd}>
                       Markdown
                     </Button>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setEditingText((v) => !v)}
-                    >
-                      {editingText ? <Eye className="size-3.5" /> : <Edit3 className="size-3.5" />}
-                      {editingText ? 'Pré-visualizar' : 'Editar texto'}
-                    </Button>
-                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void generate('personal')}>
-                      Guardar em Meus Documentos
-                    </Button>
-                    {canManage && (
-                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void generate('corporate')}>
-                        Guardar na Base Corporativa
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditingText((v) => !v)}
+                      >
+                        {editingText ? <Eye className="size-3.5" /> : <Edit3 className="size-3.5" />}
+                        {editingText ? 'Pré-visualizar' : 'Editar texto'}
                       </Button>
-                    )}
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void saveDraft('personal')}>
+                        Guardar em Meus Documentos
+                      </Button>
+                      {canManage && (
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void saveDraft('corporate')}>
+                          Guardar na Base Corporativa
+                        </Button>
+                      )}
                   </div>
                 </div>
                 {message && <p role="status" className="text-xs font-medium text-emerald-700">{message}</p>}
@@ -1058,6 +1123,22 @@ export function CompareModal({ docs, onClose }: { docs: CompanyDocument[]; onClo
     }
   };
 
+  const exportCompareRedline = async () => {
+    if (!out) {
+      return;
+    }
+    setExporting(true);
+    setError('');
+    try {
+      const blob = await companyApi.compareRedlineDocx(left, right);
+      saveBlob(blob, `redline_${safeName(out.left.name)}_vs_${safeName(out.right.name)}.docx`);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const sel = 'border-border-light bg-surface-primary rounded-lg border px-2.5 py-1.5 text-xs flex-1 min-w-[180px]';
   return (
     <OGDialog open onOpenChange={(open) => !open && onClose()}>
@@ -1099,7 +1180,11 @@ export function CompareModal({ docs, onClose }: { docs: CompanyDocument[]; onClo
         )}
         {out && (
           <div className="flex flex-col gap-3 text-xs" data-testid="compare-result">
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button size="sm" variant="outline" disabled={exporting} onClick={() => void exportCompareRedline()}>
+                {exporting ? <Spinner className="size-3.5" /> : <GitCompare className="size-3.5" aria-hidden="true" />}
+                Redline Word (Alterações Registadas)
+              </Button>
               <Button size="sm" disabled={exporting} onClick={() => void exportCompareDocx()}>
                 {exporting ? <Spinner className="size-3.5" /> : <Download className="size-3.5" aria-hidden="true" />}
                 Exportar Comparação (.DOCX)
@@ -1181,6 +1266,414 @@ export function CompareModal({ docs, onClose }: { docs: CompanyDocument[]; onClo
                 ))}
               </div>
             )}
+            {!out.identical_text && out.clause_diffs && out.clause_diffs.some((d) => d.type !== 'equal') && (
+              <div className="border-border-light bg-surface-primary flex flex-col gap-2 rounded-xl border p-3 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold">Diff Cláusula-a-Cláusula</span>
+                  {out.diff_summary && (
+                    <span className="text-text-secondary text-[11px]">
+                      +{out.diff_summary.added} adicionada(s) · ~{out.diff_summary.modified} alterada(s) · -{out.diff_summary.removed} removida(s)
+                    </span>
+                  )}
+                </div>
+                <div className="flex max-h-64 flex-col gap-1.5 overflow-y-auto">
+                  {out.clause_diffs
+                    .filter((c) => c.type !== 'equal')
+                    .map((c) => (
+                      <div
+                        key={c.index}
+                        className={
+                          c.type === 'added'
+                            ? 'rounded-lg border border-emerald-200 bg-emerald-50/70 p-2 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100'
+                            : c.type === 'removed'
+                              ? 'rounded-lg border border-red-200 bg-red-50/70 p-2 text-red-950 dark:border-red-900 dark:bg-red-950/30 dark:text-red-100'
+                              : 'rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100'
+                        }
+                      >
+                        <div className="mb-1 text-[10px] font-semibold uppercase">
+                          {c.type === 'added' ? 'Adicionada' : c.type === 'removed' ? 'Removida' : 'Modificada'}
+                        </div>
+                        {c.left_text && (
+                          <div className="font-mono text-[11px] line-through opacity-80">{c.left_text}</div>
+                        )}
+                        {c.right_text && <div className="mt-0.5 font-mono text-[11px]">{c.right_text}</div>}
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </OGDialogContent>
+    </OGDialog>
+  );
+}
+
+export function DocumentEditorModal({
+  doc,
+  onClose,
+  onSaved,
+}: {
+  doc: CompanyDocument;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [loaded, setLoaded] = useState<DocumentContentResponse | null>(null);
+  const [content, setContent] = useState('');
+  const [changeNote, setChangeNote] = useState('');
+  const [versions, setVersions] = useState<DocumentVersionInfo[]>([]);
+  const [preview, setPreview] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setBusy(true);
+    setError('');
+    void companyApi
+      .getContent(doc.id, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setLoaded(res);
+          setContent(res.content);
+          setVersions(res.versions);
+        }
+      })
+      .catch((e) => {
+        if ((e as { name?: string })?.name === 'AbortError') return;
+        setError('Não foi possível abrir o conteúdo deste documento.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [doc.id]);
+
+  const saveNewVersion = async () => {
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await companyApi.updateContent(doc.id, content, changeNote);
+      setVersions(res.versions);
+      setLoaded((prev) => (prev ? { ...prev, version_number: res.version_number, content } : prev));
+      setChangeNote('');
+      setMessage(`Nova versão v${res.version_number} guardada e colocada em reindexação.`);
+      onSaved();
+    } catch (e) {
+      setError(
+        e instanceof Error && e.name === 'CompanyApiError'
+          ? 'Não foi possível guardar a nova versão. Verifique permissões ou conteúdo duplicado.'
+          : errMsg(e),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restore = async (versionNumber: number) => {
+    setSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await companyApi.restoreVersion(doc.id, versionNumber);
+      setVersions(res.versions);
+      const refreshed = await companyApi.getContent(doc.id);
+      setLoaded(refreshed);
+      setContent(refreshed.content);
+      setMessage(`Versão v${versionNumber} restaurada como v${res.version_number}.`);
+      onSaved();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const exportEdited = async (fmt: 'docx' | 'pdf') => {
+    try {
+      const base = doc.name.replace(/\.[^.]+$/, '');
+      const blob =
+        fmt === 'pdf'
+          ? await companyApi.exportPdf(base, content)
+          : await companyApi.exportDocx(base, content);
+      saveBlob(blob, `${safeName(base)}.${fmt}`);
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  return (
+    <OGDialog open onOpenChange={(open) => !open && onClose()}>
+      <OGDialogContent className="max-h-[92vh] w-11/12 max-w-6xl overflow-y-auto" showCloseButton>
+        <OGDialogHeader>
+          <OGDialogTitle className="flex flex-wrap items-center gap-2 text-base">
+            <Edit3 className="size-5 text-indigo-600" aria-hidden="true" />
+            <span className="truncate">Editor &amp; Versões — {doc.name}</span>
+            {loaded && (
+              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                v{loaded.version_number}
+              </span>
+            )}
+          </OGDialogTitle>
+        </OGDialogHeader>
+        {busy ? (
+          <p role="status" className="flex items-center gap-2 py-6 text-sm">
+            <Spinner className="size-4" /> A carregar documento e histórico…
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="flex flex-col gap-2 lg:col-span-8">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button size="sm" variant="outline" onClick={() => setPreview((v) => !v)}>
+                    {preview ? <Edit3 className="size-3.5" /> : <Eye className="size-3.5" />}
+                    {preview ? 'Editar texto' : 'Pré-visualizar'}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => void exportEdited('docx')}>
+                    <Download className="size-3.5" /> DOCX
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => void exportEdited('pdf')}>
+                    PDF
+                  </Button>
+                </div>
+                {loaded?.editable && (
+                  <Button size="sm" disabled={saving || !content.trim()} onClick={() => void saveNewVersion()}>
+                    {saving ? <Spinner className="size-3.5" /> : <Save className="size-3.5" />}
+                    Guardar nova versão
+                  </Button>
+                )}
+              </div>
+              {loaded?.editable && (
+                <input
+                  type="text"
+                  aria-label="Nota da alteração"
+                  placeholder="Nota opcional desta versão (ex.: Atualiza prazo para 45 dias)…"
+                  value={changeNote}
+                  onChange={(e) => setChangeNote(e.target.value)}
+                  className="border-border-light bg-surface-primary rounded-lg border px-3 py-1.5 text-xs outline-none"
+                />
+              )}
+              {error && (
+                <p role="alert" className="text-text-destructive text-xs">
+                  {error}
+                </p>
+              )}
+              {message && (
+                <p role="status" className="text-xs font-medium text-emerald-700">
+                  {message}
+                </p>
+              )}
+              {preview ? (
+                <div className="border-border-light bg-surface-primary max-h-[54vh] overflow-auto rounded-xl border p-5 shadow-inner">
+                  <FormattedDraftPaper content={content} />
+                </div>
+              ) : (
+                <textarea
+                  aria-label="Conteúdo do documento"
+                  readOnly={!loaded?.editable}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  className="border-border-light bg-surface-primary min-h-[50vh] w-full rounded-xl border p-4 font-mono text-xs outline-none"
+                />
+              )}
+            </div>
+            <aside className="border-border-light bg-surface-primary-alt flex flex-col gap-2 rounded-xl border p-3 text-xs lg:col-span-4">
+              <div className="flex items-center gap-1.5 text-sm font-semibold">
+                <History className="size-4 text-indigo-600" aria-hidden="true" />
+                Histórico de Versões
+              </div>
+              {versions.length === 0 ? (
+                <p className="text-text-secondary">
+                  Ainda sem revisões anteriores — a primeira edição cria automaticamente cópia de segurança da v1.
+                </p>
+              ) : (
+                <ul className="flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
+                  {versions.map((v) => {
+                    const isCurrent = loaded?.version_number === v.version_number;
+                    return (
+                      <li
+                        key={v.id}
+                        className="border-border-light bg-surface-primary flex flex-col gap-1 rounded-lg border p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold">
+                            v{v.version_number}{' '}
+                            {isCurrent && (
+                              <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                                Atual
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-text-secondary text-[10px]">
+                            {Math.max(1, Math.round(v.size / 1024))} KB
+                          </span>
+                        </div>
+                        {v.change_note && <p className="text-text-secondary text-[11px]">{v.change_note}</p>}
+                        <div className="text-text-secondary text-[10px]">
+                          {new Date(v.created_at).toLocaleString('pt-PT')}
+                        </div>
+                        {loaded?.editable && !isCurrent && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={saving}
+                            onClick={() => void restore(v.version_number)}
+                            className="mt-1 h-7 text-[11px]"
+                          >
+                            <RotateCcw className="size-3" /> Restaurar v{v.version_number}
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </aside>
+          </div>
+        )}
+      </OGDialogContent>
+    </OGDialog>
+  );
+}
+
+export function ClientTemplateModal({
+  doc,
+  canManage,
+  onClose,
+  onSaved,
+}: {
+  doc: CompanyDocument;
+  canManage: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [placeholders, setPlaceholders] = useState<string[]>([]);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [outputName, setOutputName] = useState(
+    `${doc.name.replace(/\.docx$/i, '')}_preenchido.docx`,
+  );
+  const [busy, setBusy] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setBusy(true);
+    setError('');
+    void companyApi
+      .getPlaceholders(doc.id, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setPlaceholders(res.placeholders);
+          const init: Record<string, string> = {};
+          res.placeholders.forEach((p) => {
+            init[p] = '';
+          });
+          setValues(init);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Não foi possível ler os campos deste ficheiro .docx.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [doc.id]);
+
+  const downloadFilled = async () => {
+    setSubmitting(true);
+    setError('');
+    try {
+      const blob = await companyApi.fillTemplateBlob(doc.id, values, outputName);
+      saveBlob(blob, safeName(outputName));
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const saveFilled = async (scope: 'personal' | 'corporate') => {
+    setSubmitting(true);
+    setError('');
+    setMessage('');
+    try {
+      await companyApi.fillTemplateSave(doc.id, values, scope, outputName);
+      setMessage(
+        scope === 'personal'
+          ? 'Documento preenchido guardado em Meus Documentos.'
+          : 'Documento preenchido guardado na Base Corporativa.',
+      );
+      onSaved();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <OGDialog open onOpenChange={(open) => !open && onClose()}>
+      <OGDialogContent className="max-h-[90vh] w-11/12 max-w-2xl overflow-y-auto" showCloseButton>
+        <OGDialogHeader>
+          <OGDialogTitle className="flex items-center gap-2 text-base">
+            <FileText className="size-5 text-indigo-600" aria-hidden="true" />
+            <span className="truncate">Preencher Modelo Word — {doc.name}</span>
+          </OGDialogTitle>
+        </OGDialogHeader>
+        {busy ? (
+          <p role="status" className="flex items-center gap-2 py-6 text-sm">
+            <Spinner className="size-4" /> A detetar campos {'{{placeholder}}'} no Word…
+          </p>
+        ) : placeholders.length === 0 ? (
+          <p className="text-text-secondary text-sm">
+            Não foram detetados campos no formato <code>{'{{nome_do_campo}}'}</code> neste ficheiro <code>.docx</code>.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-3 text-xs">
+            <label className="flex flex-col gap-1">
+              <span className="font-medium">Nome do ficheiro gerado</span>
+              <input
+                type="text"
+                value={outputName}
+                onChange={(e) => setOutputName(e.target.value)}
+                className="border-border-light bg-surface-primary rounded-lg border px-3 py-2 text-xs outline-none"
+              />
+            </label>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {placeholders.map((key) => (
+                <label key={key} className="flex flex-col gap-1">
+                  <span className="font-mono text-[11px] font-medium">{`{{${key}}}`}</span>
+                  <input
+                    type="text"
+                    aria-label={key}
+                    value={values[key] ?? ''}
+                    onChange={(e) => setValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                    className="border-border-light bg-surface-primary rounded-lg border px-3 py-2 text-xs outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+            {error && <p role="alert" className="text-text-destructive text-xs">{error}</p>}
+            {message && <p role="status" className="text-xs font-medium text-emerald-700">{message}</p>}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button size="sm" disabled={submitting} onClick={() => void downloadFilled()}>
+                <Download className="size-3.5" /> Descarregar .DOCX
+              </Button>
+              <Button size="sm" variant="outline" disabled={submitting} onClick={() => void saveFilled('personal')}>
+                Guardar em Meus Documentos
+              </Button>
+              {canManage && (
+                <Button size="sm" variant="outline" disabled={submitting} onClick={() => void saveFilled('corporate')}>
+                  Guardar na Base Corporativa
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </OGDialogContent>

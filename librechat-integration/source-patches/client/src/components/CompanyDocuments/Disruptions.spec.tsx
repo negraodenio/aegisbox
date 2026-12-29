@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { companyApi } from './api';
 import * as apiModule from './api';
-import { CompareModal, XrayModal } from './Workspace';
+import { CompareModal, DocumentEditorModal, DocumentStudioModal, XrayModal } from './Workspace';
 import OverviewSection from '../ControlCenter/sections/OverviewSection';
 
 jest.mock('librechat-data-provider', () => ({
@@ -159,5 +159,105 @@ describe('Productivity disruptions v2.1.3', () => {
     expect(card).toHaveTextContent('~6.5 h poupadas');
     expect(card).toHaveTextContent('4 validações');
     expect(card).toHaveTextContent('2 minutas .DOCX');
+  });
+
+  test('DocumentStudioModal preserves edited text when saving to library', async () => {
+    jest.spyOn(companyApi, 'templates').mockResolvedValue({
+      templates: [
+        {
+          id: 'contrato_prestacao_servicos_pt',
+          title: 'Contrato de Serviços',
+          category: 'Contratos',
+          description: 'Minuta',
+          default_frameworks: ['RGPD'],
+          recommended_for: 'PME',
+        },
+      ],
+      frameworks: [{ id: 'RGPD', name: 'RGPD', authority: 'CNPD' }],
+      disclaimer: 'Apoio.',
+    });
+    const genSpy = jest
+      .spyOn(companyApi, 'generateDraft')
+      .mockResolvedValueOnce({
+        template_id: 'contrato_prestacao_servicos_pt',
+        title: 'Contrato Alfa',
+        suggested_filename: 'contrato_alfa.md',
+        suggested_docx_filename: 'contrato_alfa.docx',
+        frameworks: ['RGPD'],
+        ai_refined: false,
+        content: '# Original\n\nTexto inicial.',
+        disclaimer: 'Apoio.',
+      })
+      .mockResolvedValueOnce({
+        template_id: 'contrato_prestacao_servicos_pt',
+        title: 'Contrato Alfa',
+        suggested_filename: 'contrato_alfa.md',
+        suggested_docx_filename: 'contrato_alfa.docx',
+        frameworks: ['RGPD'],
+        ai_refined: false,
+        content: '# Editado Manualmente\n\nTexto do advogado.',
+        disclaimer: 'Apoio.',
+        saved_document: { ...sampleDoc, name: 'contrato_alfa.md' },
+      });
+
+    const onSaved = jest.fn();
+    render(<DocumentStudioModal canManage={false} onClose={jest.fn()} onSaved={onSaved} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Gerar rascunho/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Gerar rascunho/i }));
+    await waitFor(() => expect(screen.getByTestId('draft-preview')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Editar texto/i }));
+    fireEvent.change(screen.getByLabelText(/Editar texto do rascunho/i), {
+      target: { value: '# Editado Manualmente\n\nTexto do advogado.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar em Meus Documentos/i }));
+
+    await waitFor(() => expect(genSpy).toHaveBeenCalledTimes(2));
+    expect(genSpy.mock.calls[1][0].edited_content).toBe('# Editado Manualmente\n\nTexto do advogado.');
+    expect(genSpy.mock.calls[1][0].use_ai).toBe(false);
+    expect(genSpy.mock.calls[1][0].save_scope).toBe('personal');
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  test('DocumentEditorModal edits content, saves new version and restores prior version', async () => {
+    const editableDoc = { ...sampleDoc, name: 'minuta.md', version_number: 1 };
+    const getSpy = jest.spyOn(companyApi, 'getContent').mockResolvedValue({
+      document_id: editableDoc.id,
+      name: 'minuta.md',
+      extension: '.md',
+      scope: 'personal',
+      editable: true,
+      version_number: 1,
+      content: 'Prazo inicial: 30 dias.',
+      versions: [],
+    });
+    const updSpy = jest.spyOn(companyApi, 'updateContent').mockResolvedValue({
+      document: { ...editableDoc, version_number: 2 },
+      version_number: 2,
+      versions: [
+        { id: 'v2', document_id: editableDoc.id, version_number: 2, size: 128, sha256: 'bb', extension: '.md', change_note: 'Prazo 45d', created_at: '2026-12-29T00:00:00Z' },
+        { id: 'v1', document_id: editableDoc.id, version_number: 1, size: 120, sha256: 'aa', extension: '.md', change_note: 'Versão inicial', created_at: '2026-12-28T00:00:00Z' },
+      ],
+    });
+    const rstSpy = jest.spyOn(companyApi, 'restoreVersion').mockResolvedValue({
+      document: { ...editableDoc, version_number: 3 },
+      version_number: 3,
+      versions: [
+        { id: 'v3', document_id: editableDoc.id, version_number: 3, size: 120, sha256: 'aa', extension: '.md', change_note: 'Restaurada da v1', created_at: '2026-12-29T00:01:00Z' },
+        { id: 'v2', document_id: editableDoc.id, version_number: 2, size: 128, sha256: 'bb', extension: '.md', change_note: 'Prazo 45d', created_at: '2026-12-29T00:00:00Z' },
+        { id: 'v1', document_id: editableDoc.id, version_number: 1, size: 120, sha256: 'aa', extension: '.md', change_note: 'Versão inicial', created_at: '2026-12-28T00:00:00Z' },
+      ],
+    });
+
+    render(<DocumentEditorModal doc={editableDoc} onClose={jest.fn()} onSaved={jest.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText(/Conteúdo do documento/i)).toHaveValue('Prazo inicial: 30 dias.'));
+    fireEvent.change(screen.getByLabelText(/Conteúdo do documento/i), { target: { value: 'Prazo revisto: 45 dias.' } });
+    fireEvent.change(screen.getByLabelText(/Nota da alteração/i), { target: { value: 'Prazo 45d' } });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar nova versão/i }));
+    await waitFor(() => expect(updSpy).toHaveBeenCalledWith(editableDoc.id, 'Prazo revisto: 45 dias.', 'Prazo 45d'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Restaurar v1/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Restaurar v1/i }));
+    await waitFor(() => expect(rstSpy).toHaveBeenCalledWith(editableDoc.id, 1));
+    expect(getSpy).toHaveBeenCalled();
   });
 });

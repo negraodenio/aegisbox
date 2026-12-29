@@ -45,6 +45,7 @@ from .config import Settings
 from .control_center import ControlCenterService
 from .knowledge.adaptive_eval import default_benchmark_corpus, run_reproducible_benchmark
 from .knowledge.adaptive_ingestion import AdaptiveIngestionEngine, AdaptiveIngestionPausedError
+from .knowledge.chunking import load_document_pages
 from .knowledge.doc_intel import (
     HUMAN_DECISIONS,
     analyze_catalog_document,
@@ -54,9 +55,14 @@ from .knowledge.doc_intel import (
     extract_document_xray,
 )
 from .knowledge.doc_studio import (
+    build_redline_docx_bytes,
+    build_validation_redline_docx_bytes,
+    extract_docx_placeholders,
+    fill_docx_template_bytes,
     generate_document_draft,
     list_studio_catalog,
     markdown_to_docx_bytes,
+    markdown_to_pdf_bytes,
 )
 from .knowledge.domains import DOMAIN_PROFILES, VALIDATION_STATUSES
 from .knowledge.embedding_manager import EmbeddingManager, EmbeddingProviderError
@@ -83,7 +89,18 @@ class BodyLimitMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        limit = 105 * 1024 * 1024 if scope["path"] == "/api/documents" and scope["method"] == "POST" else 128 * 1024
+        path = scope["path"]
+        method = scope["method"]
+        if path == "/api/documents" and method == "POST":
+            limit = 105 * 1024 * 1024
+        elif (
+            (path in ("/api/documents/generate", "/api/documents/export-docx", "/api/documents/export-pdf") and method == "POST")
+            or (re.fullmatch(r"/api/documents/[a-fA-F0-9]{32}/content", path) and method == "PUT")
+            or (re.fullmatch(r"/api/documents/[a-fA-F0-9]{32}/fill-template", path) and method == "POST")
+        ):
+            limit = 512 * 1024
+        else:
+            limit = 128 * 1024
         headers = dict(scope["headers"])
         try:
             length = int(headers.get(b"content-length", b"0"))
@@ -1640,24 +1657,45 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                     p = catalog.path(row, tenant_id=tid)
                     if p and p.is_file():
                         ref_docs.append({"name": row["name"], "scope": row.get("scope") or "corporate", "extension": row["extension"], "path": str(p)})
-        use_ai = bool(data.get("use_ai", False))
-        draft = await generate_document_draft(
-            template_id=template_id,
-            title=title,
-            company_name=company_name,
-            counterparty=counterparty,
-            objective=objective,
-            duration_or_value=duration_or_value,
-            extra_notes=extra_notes,
-            frameworks=frameworks,
-            reference_docs=ref_docs,
-            use_ai=use_ai,
-            ollama_url=settings.ollama_url,
-            chat_model=application.state.upstream.current_chat_model(),
-            http_client=application.state.upstream.client,
-        )
-
+        raw_edited = data.get("edited_content")
+        edited_content = raw_edited if isinstance(raw_edited, str) and raw_edited.strip() else None
+        if edited_content is not None and len(edited_content) > 500_000:
+            raise HTTPException(400, "Conteúdo editado excede o limite de 500 000 caracteres.")
         save_scope = str(data.get("save_scope") or "").strip().lower()
+        use_ai = bool(data.get("use_ai", False))
+        if edited_content is not None and save_scope:
+            tpl_catalog = list_studio_catalog()
+            tpl_meta = next((t for t in tpl_catalog["templates"] if t["id"] == template_id), tpl_catalog["templates"][0])
+            eff_title = title or tpl_meta["title"]
+            safe_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", eff_title).strip("_")[:64] or tpl_meta["id"]
+            eff_fw = frameworks if frameworks else list(tpl_meta["default_frameworks"])
+            draft = {
+                "template_id": tpl_meta["id"],
+                "title": eff_title,
+                "suggested_filename": f"{safe_slug}.md",
+                "suggested_docx_filename": f"{safe_slug}.docx",
+                "frameworks": eff_fw,
+                "ai_refined": False,
+                "content": edited_content,
+                "disclaimer": "Conteúdo editado manualmente pelo utilizador — recomenda-se revisão humana final antes de assinatura ou aprovação.",
+            }
+        else:
+            draft = await generate_document_draft(
+                template_id=template_id,
+                title=title,
+                company_name=company_name,
+                counterparty=counterparty,
+                objective=objective,
+                duration_or_value=duration_or_value,
+                extra_notes=extra_notes,
+                frameworks=frameworks,
+                reference_docs=ref_docs,
+                use_ai=use_ai,
+                ollama_url=settings.ollama_url,
+                chat_model=application.state.upstream.current_chat_model(),
+                http_client=application.state.upstream.client,
+            )
+
         saved_doc = None
         if save_scope:
             if save_scope not in ("corporate", "personal"):
@@ -1731,6 +1769,306 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             headers={"Content-Disposition": f'attachment; filename="{safe_fn}"'},
         )
 
+    @application.post("/api/documents/export-pdf")
+    async def documents_export_pdf(request: Request):
+        user = await application.state.auth.authenticate(request)
+        data = await json_body(request)
+        resolve_verified_tenant(request, user, data)
+        title = str(data.get("title") or "Documento AegisBox").strip()[:160]
+        content = data.get("content")
+        if not isinstance(content, str) or not content.strip() or len(content) > 500_000:
+            raise HTTPException(400, "Conteúdo inválido para exportação PDF.")
+        raw_fn = str(data.get("filename") or title).strip()
+        safe_fn = (re.sub(r"[^A-Za-z0-9._-]+", "_", raw_fn).strip("_") or "documento_aegisbox")[:80]
+        if not safe_fn.lower().endswith(".pdf"):
+            safe_fn += ".pdf"
+        subtitle = str(data.get("subtitle") or "Gerado via AegisBox Document Studio (PT/UE)").strip()[:160]
+        pdf_bytes = markdown_to_pdf_bytes(title, content, subtitle=subtitle)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{safe_fn}"'},
+        )
+
+    @application.post("/api/documents/compare-redline-docx")
+    async def documents_compare_redline_docx(request: Request):
+        user = await application.state.auth.authenticate(request)
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        left_id = str(data.get("left_document_id") or "").strip()
+        right_id = str(data.get("right_document_id") or "").strip()
+        if not left_id or not right_id:
+            raise HTTPException(400, "Indique `left_document_id` e `right_document_id`.")
+        catalog = application.state.catalog
+        left_row = catalog.get(left_id, tenant_id=tid)
+        right_row = catalog.get(right_id, tenant_id=tid)
+        if (
+            not left_row
+            or not right_row
+            or not catalog.can_access(left_row, user_id=user["id"])
+            or not catalog.can_access(right_row, user_id=user["id"])
+        ):
+            raise HTTPException(404, "Documento não encontrado ou sem permissão de acesso.")
+        try:
+            cmp_res = compare_catalog_documents(
+                catalog=catalog,
+                left_document_id=left_id,
+                right_document_id=right_id,
+                tenant_id=tid,
+            )
+            docx_bytes = build_redline_docx_bytes(
+                f"Redline — {left_row['name']} vs {right_row['name']}",
+                left_row["name"],
+                right_row["name"],
+                cmp_res.get("clause_diffs") or [],
+            )
+            base_l = re.sub(r"[^A-Za-z0-9._-]+", "_", left_row["name"].rsplit(".", 1)[0]).strip("_")[:28] or "docA"
+            base_r = re.sub(r"[^A-Za-z0-9._-]+", "_", right_row["name"].rsplit(".", 1)[0]).strip("_")[:28] or "docB"
+            return Response(
+                content=docx_bytes,
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                headers={"Content-Disposition": f'attachment; filename="redline_{base_l}_vs_{base_r}.docx"'},
+            )
+        except FileNotFoundError:
+            raise HTTPException(404, "Ficheiro em disco ausente para comparação.") from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @application.get("/api/documents/{identifier}/content")
+    async def documents_get_content(identifier: str, request: Request):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not catalog.can_access(row, user_id=user["id"]):
+            raise HTTPException(404, "Documento não encontrado.")
+        ext = str(row.get("extension") or "").lower()
+        editable = ext in (".md", ".txt", ".docx")
+        file_path = catalog.path(row, tenant_id=tid)
+        if not file_path or not file_path.is_file():
+            raise HTTPException(404, "Ficheiro em disco ausente.")
+        if ext in (".md", ".txt"):
+            text = file_path.read_text(encoding="utf-8", errors="replace")
+        elif ext == ".docx":
+            pages = load_document_pages(file_path, ext)
+            text = "\n\n".join(t for _, t in pages if t.strip())
+        else:
+            text = ""
+        versions = catalog.list_versions(identifier, tenant_id=tid)
+        can_edit = editable and catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user))
+        return {
+            "document_id": identifier,
+            "name": row["name"],
+            "extension": ext,
+            "scope": row.get("scope") or "corporate",
+            "editable": can_edit,
+            "version_number": catalog.current_version_number(identifier, tenant_id=tid),
+            "content": text,
+            "versions": versions,
+        }
+
+    @application.put("/api/documents/{identifier}/content")
+    async def documents_update_content(identifier: str, request: Request):
+        user = await application.state.auth.authenticate(request)
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not catalog.can_access(row, user_id=user["id"]):
+            raise HTTPException(404, "Documento não encontrado.")
+        if not catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user)):
+            raise HTTPException(403, "Sem permissão para editar este documento.")
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        ext = str(row.get("extension") or "").lower()
+        if ext not in (".md", ".txt", ".docx"):
+            raise HTTPException(400, "Apenas ficheiros .md, .txt e .docx suportam edição direta.")
+        content = data.get("content")
+        if not isinstance(content, str) or not content.strip() or len(content) > 500_000:
+            raise HTTPException(400, "Conteúdo inválido para atualização do documento.")
+        change_note = str(data.get("change_note") or "").strip()[:280] or None
+        if ext == ".docx":
+            title_base = row["name"].rsplit(".", 1)[0]
+            new_bytes = markdown_to_docx_bytes(title_base, content, subtitle="Edição versionada — AegisBox Document Editor")
+        else:
+            new_bytes = content.encode("utf-8")
+        digest = hashlib.sha256(new_bytes).hexdigest()
+        try:
+            updated = catalog.update_document_content(
+                identifier,
+                new_bytes,
+                digest,
+                user["id"],
+                change_note=change_note,
+                tenant_id=tid,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        application.state.worker.wake.set()
+        if not read_only_mode:
+            application.state.repo.append_audit(
+                source="document_workspace",
+                category="document_edit",
+                action="document_version_created",
+                resource=row["name"],
+                actor_id=user["id"],
+                result="success",
+                correlation_id="edit-" + uuid.uuid4().hex[:12],
+                metadata={"document_id": identifier, "version_number": updated.get("version_number"), "change_note": change_note},
+                tenant_id=tid,
+            )
+        return {
+            "document": public_document(updated, viewer_user_id=user["id"]),
+            "version_number": int(updated.get("version_number") or 1),
+            "versions": catalog.list_versions(identifier, tenant_id=tid),
+        }
+
+    @application.get("/api/documents/{identifier}/versions")
+    async def documents_list_versions(identifier: str, request: Request):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not catalog.can_access(row, user_id=user["id"]):
+            raise HTTPException(404, "Documento não encontrado.")
+        versions = catalog.list_versions(identifier, tenant_id=tid)
+        return {
+            "document_id": identifier,
+            "current_version": catalog.current_version_number(identifier, tenant_id=tid),
+            "versions": versions,
+        }
+
+    @application.post("/api/documents/{identifier}/versions/{version_number}/restore")
+    async def documents_restore_version(identifier: str, version_number: int, request: Request):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not catalog.can_access(row, user_id=user["id"]):
+            raise HTTPException(404, "Documento não encontrado.")
+        if not catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user)):
+            raise HTTPException(403, "Sem permissão para restaurar versões deste documento.")
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        versions = catalog.list_versions(identifier, tenant_id=tid)
+        target = next((v for v in versions if int(v["version_number"]) == int(version_number)), None)
+        if not target:
+            raise HTTPException(404, "Versão indicada não encontrada.")
+        v_path = catalog.version_path(identifier, int(version_number), target["extension"], tenant_id=tid)
+        if not v_path.is_file():
+            raise HTTPException(404, "Ficheiro da versão indicada ausente em disco.")
+        raw_bytes = v_path.read_bytes()
+        digest = hashlib.sha256(raw_bytes).hexdigest()
+        updated = catalog.update_document_content(
+            identifier,
+            raw_bytes,
+            digest,
+            user["id"],
+            change_note=f"Restaurada da v{int(version_number)}",
+            tenant_id=tid,
+        )
+        application.state.worker.wake.set()
+        if not read_only_mode:
+            application.state.repo.append_audit(
+                source="document_workspace",
+                category="document_edit",
+                action="document_version_restored",
+                resource=row["name"],
+                actor_id=user["id"],
+                result="success",
+                correlation_id="rst-" + uuid.uuid4().hex[:12],
+                metadata={"document_id": identifier, "restored_from": int(version_number), "new_version": updated.get("version_number")},
+                tenant_id=tid,
+            )
+        return {
+            "document": public_document(updated, viewer_user_id=user["id"]),
+            "version_number": int(updated.get("version_number") or 1),
+            "versions": catalog.list_versions(identifier, tenant_id=tid),
+        }
+
+    @application.get("/api/documents/{identifier}/placeholders")
+    async def documents_get_placeholders(identifier: str, request: Request):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not catalog.can_access(row, user_id=user["id"]):
+            raise HTTPException(404, "Documento não encontrado.")
+        if str(row.get("extension") or "").lower() != ".docx":
+            raise HTTPException(400, "A deteção de placeholders {{campo}} só está disponível para ficheiros .docx.")
+        file_path = catalog.path(row, tenant_id=tid)
+        if not file_path or not file_path.is_file():
+            raise HTTPException(404, "Ficheiro em disco ausente.")
+        fields = extract_docx_placeholders(file_path)
+        return {"document_id": identifier, "name": row["name"], "placeholders": fields}
+
+    @application.post("/api/documents/{identifier}/fill-template")
+    async def documents_fill_template(identifier: str, request: Request):
+        user = await application.state.auth.authenticate(request)
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not catalog.can_access(row, user_id=user["id"]):
+            raise HTTPException(404, "Documento não encontrado.")
+        if str(row.get("extension") or "").lower() != ".docx":
+            raise HTTPException(400, "O preenchimento de modelos só está disponível para ficheiros .docx.")
+        raw_values = data.get("values")
+        if not isinstance(raw_values, dict):
+            raise HTTPException(400, "Envie um objeto `values` com os campos a preencher.")
+        clean_values = {str(k).strip()[:64]: str(v)[:2000] for k, v in list(raw_values.items())[:100]}
+        file_path = catalog.path(row, tenant_id=tid)
+        if not file_path or not file_path.is_file():
+            raise HTTPException(404, "Ficheiro em disco ausente.")
+        filled_bytes, replaced_count = fill_docx_template_bytes(file_path, clean_values)
+        raw_fn = str(data.get("output_name") or (row["name"].rsplit(".", 1)[0] + "_preenchido.docx")).strip()
+        safe_fn = (re.sub(r"[^A-Za-z0-9._-]+", "_", raw_fn).strip("_") or "modelo_preenchido")[:80]
+        if not safe_fn.lower().endswith(".docx"):
+            safe_fn += ".docx"
+        save_scope = str(data.get("save_scope") or "").strip().lower()
+        if save_scope:
+            if save_scope not in ("corporate", "personal"):
+                raise HTTPException(403, "Não é possível guardar diretamente na Base Legal PT/UE.")
+            if save_scope == "corporate" and not application.state.auth.can_manage(user):
+                raise HTTPException(403, "Só administradores podem guardar diretamente na Base Corporativa.")
+            if read_only_mode:
+                raise HTTPException(503, "Instância em modo read-only.")
+            digest = hashlib.sha256(filled_bytes).hexdigest()
+            existing_id = catalog.by_hash(digest, tenant_id=tid)
+            if existing_id:
+                existing_row = catalog.get(existing_id, tenant_id=tid)
+                if existing_row and catalog.can_access(existing_row, user_id=user["id"]):
+                    return {"replaced": replaced_count, "saved_document": public_document(existing_row, viewer_user_id=user["id"])}
+            new_id = uuid.uuid4().hex
+            dest_path = catalog.path({"id": new_id, "namespace": tid, "extension": ".docx"}, tenant_id=tid)
+            tmp_path = dest_path.with_suffix(".part")
+            try:
+                with tmp_path.open("xb") as fh:
+                    fh.write(filled_bytes)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_path, dest_path)
+                catalog.insert(new_id, safe_fn, ".docx", len(filled_bytes), digest, user["id"], tenant_id=tid)
+                catalog.set_document_scope(
+                    new_id,
+                    scope=save_scope,
+                    owner_user_id=user["id"] if save_scope == "personal" else None,
+                    tenant_id=tid,
+                )
+                application.state.worker.wake.set()
+                return {"replaced": replaced_count, "saved_document": public_document(catalog.get(new_id, tenant_id=tid), viewer_user_id=user["id"])}
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise HTTPException(500, "Não foi possível guardar o documento preenchido.") from None
+        return Response(
+            content=filled_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_fn}"',
+                "X-AegisBox-Replaced": str(replaced_count),
+            },
+        )
+
     @application.post("/api/documents/{identifier}/validate")
     async def documents_validate_user(identifier: str, request: Request):
         user = await application.state.auth.authenticate(request)
@@ -1793,6 +2131,30 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                 content=report_md.encode("utf-8"),
                 media_type="text/markdown; charset=utf-8",
                 headers={"Content-Disposition": f'attachment; filename="validacao_{base_fn}.md"'},
+            )
+        if fmt == "pdf":
+            pdf_bytes = markdown_to_pdf_bytes(
+                f"Relatório de Validação & Compliance — {row['name']}",
+                report_md,
+                subtitle=f"Veredito: {comp.get('verdict_label', '')} · Score: {comp.get('score', 0)}/100",
+            )
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'attachment; filename="validacao_{base_fn}.pdf"'},
+            )
+        if fmt == "redline_docx":
+            redline_bytes = build_validation_redline_docx_bytes(
+                f"Parecer Redline — {row['name']}",
+                row["name"],
+                res["findings"],
+                comp,
+                refs,
+            )
+            return Response(
+                content=redline_bytes,
+                media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                headers={"Content-Disposition": f'attachment; filename="redline_validacao_{base_fn}.docx"'},
             )
         docx_bytes = markdown_to_docx_bytes(
             f"Relatório de Validação & Compliance — {row['name']}",
@@ -1865,31 +2227,55 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         question = question_text(users[-1].get("content"))
         if "stream" in data and not isinstance(data["stream"], bool):
             raise HTTPException(400, "stream deve ser booleano.")
-        # Never pass client system instructions, tools, entity IDs, user IDs, or history upstream.
+        # Pass strictly bounded, sanitized prior user/assistant turns (max last 4 msgs) as untrusted context.
+        last_user_idx = max(i for i, m in enumerate(messages) if m.get("role") == "user")
+        prior_turns = [
+            {"role": str(m.get("role")), "content": m.get("content")}
+            for m in messages[:last_user_idx]
+            if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)
+        ][-4:]
         tid = TenantResolver.resolve_for_user(settings, gateway_user, security_repo=application.state.repo).tenant_id
         identifier = "chatcmpl-" + uuid.uuid4().hex
         created = int(time.time())
         base = {"id": identifier, "object": "chat.completion", "created": created, "model": settings.gateway_model}
         if not data.get("stream", False):
-            result = await application.state.upstream.ask(question, tenant_id=tid, user_id=gateway_user["id"])
+            kwargs = {"tenant_id": tid, "user_id": gateway_user["id"]}
+            if prior_turns:
+                kwargs["history"] = prior_turns
+            result = await application.state.upstream.ask(question, **kwargs)
             return {**base, "choices": [{"index": 0, "message": {"role": "assistant", "content": result["answer"]}, "finish_reason": "stop"}]}
         async def events():
-            task = asyncio.create_task(application.state.upstream.ask(question, tenant_id=tid, user_id=gateway_user["id"]))
+            sent_any = False
             try:
-                while not task.done():
-                    try:
-                        await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
-                    except asyncio.TimeoutError:
-                        yield ": keepalive\n\n"
-                result = task.result()
-                answer = result["answer"]
+                kwargs = {"tenant_id": tid, "user_id": gateway_user["id"]}
+                if prior_turns:
+                    kwargs["history"] = prior_turns
+                if getattr(settings, "stream_responses", False):
+                    async for delta in application.state.upstream.ask_stream(question, **kwargs):
+                        if not delta:
+                            continue
+                        sent_any = True
+                        chunk = {**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant", "content": delta}, "finish_reason": None}]}
+                        yield "data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n"
+                else:
+                    task = asyncio.create_task(application.state.upstream.ask(question, **kwargs))
+                    while not task.done():
+                        try:
+                            await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+                        except asyncio.TimeoutError:
+                            yield ": keepalive\n\n"
+                    result = task.result()
+                    sent_any = True
+                    chunk = {**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant", "content": result["answer"]}, "finish_reason": None}]}
+                    yield "data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n"
             except HTTPException as exc:
-                answer = f"Não foi possível concluir a consulta documental: {exc.detail}"
+                err_msg = f"\n\nNão foi possível concluir a consulta documental: {exc.detail}" if sent_any else f"Não foi possível concluir a consulta documental: {exc.detail}"
+                chunk = {**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant", "content": err_msg}, "finish_reason": None}]}
+                yield "data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n"
             except Exception:
-                answer = "Não foi possível concluir a consulta documental no tempo previsto. Tente novamente."
-            # Compatibility SSE, deliberately one finished-content chunk after optional keepalive comments.
-            chunk = {**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant", "content": answer}, "finish_reason": None}]}
-            yield "data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n"
+                err_msg = "\n\nNão foi possível concluir a consulta documental no tempo previsto. Tente novamente." if sent_any else "Não foi possível concluir a consulta documental no tempo previsto. Tente novamente."
+                chunk = {**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant", "content": err_msg}, "finish_reason": None}]}
+                yield "data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n"
             final = {**base, "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
             yield "data: " + json.dumps(final) + "\n\n"
             yield "data: [DONE]\n\n"

@@ -67,6 +67,14 @@ EOF
   if ! printf '%s\n' "${MODELFILE_CONTENT}" | docker exec -i "${OLLAMA_CONTAINER}" ollama create amalia-9b -f /dev/stdin; then
     docker exec "${OLLAMA_CONTAINER}" ollama cp "${AMALIA_HF}" amalia-9b || true
   fi
+  if [ -n "${AMALIA_GGUF_SHA256:-}" ]; then
+    echo "[AegisBox Portugal] A verificar SHA-256 esperado do modelo AMALIA..."
+    ACTUAL_DIGEST="$(docker exec "${OLLAMA_CONTAINER}" ollama list | awk '/amalia-9b/{print $2; exit}')"
+    if [ -n "${ACTUAL_DIGEST}" ] && ! echo "${AMALIA_GGUF_SHA256}" | grep -qi "^${ACTUAL_DIGEST}"; then
+      echo "ERRO: Digest do AMALIA (${ACTUAL_DIGEST}) não corresponde a AMALIA_GGUF_SHA256 (${AMALIA_GGUF_SHA256})." >&2
+      exit 1
+    fi
+  fi
 fi
 
 if [ "${WITH_TEUKEN}" -eq 1 ]; then
@@ -80,5 +88,20 @@ if [ "${WITH_TEUKEN}" -eq 1 ]; then
   docker exec "${OLLAMA_CONTAINER}" ollama cp "${TEUKEN_HF}" teuken-7b-commercial || true
 fi
 
-echo "[AegisBox EU] Modelos locais disponíveis:"
+PROVENANCE_FILE="$(cd "$(dirname "$0")/.." && pwd)/.models-provenance.json"
+MODELS_LIST="$(docker exec "${OLLAMA_CONTAINER}" ollama list | tail -n +2 | awk '{printf "{\"name\":\"%s\",\"id\":\"%s\"},", $1, $2}' | sed 's/,$//')"
+cat > "${PROVENANCE_FILE}" <<EOF
+{
+  "recorded_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "profile": "${PROFILE}",
+  "amalia_source": "${AMALIA_HF:-skipped}",
+  "amalia_quant": "${AMALIA_QUANT_SEL}",
+  "amalia_license_note": "Apache 2.0 declared upstream; verify GGUF quant provenance before commercial redistribution.",
+  "teuken_enabled": ${WITH_TEUKEN},
+  "installed": [${MODELS_LIST}]
+}
+EOF
+chmod 0644 "${PROVENANCE_FILE}"
+
+echo "[AegisBox EU] Modelos locais disponíveis (proveniência registada em .models-provenance.json):"
 docker exec "${OLLAMA_CONTAINER}" ollama list

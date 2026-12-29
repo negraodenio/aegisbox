@@ -1,45 +1,70 @@
-# AegisBox Europe — Linux Micro-PC Edition (Debian 12 Server Minimal)
+# AegisBox Europe v2.1.4 — Sovereign AI Appliance (Debian 12 Minimal)
 
-## 1. Distribuição Selecionada: Debian 12 ("Bookworm") Minimal x86_64
-- **Porque Debian 12 em vez de Ubuntu Server:**
-  - Zero daemon `snapd` em segundo plano (poupa ~100–250 MB de RAM valiosa em Micro-PCs de 16 GB).
-  - Atualizações de segurança previsíveis (`unattended-upgrades`), ciclo LTS estável e alinhamento direto com as imagens base Docker de `talk_data` / `scanner_worker` (`python:3.12-slim-bookworm`).
-  - Repositório oficial Docker Engine + Compose v2 sem camadas intermédias.
+Plataforma de **IA privada nos documentos da empresa**, em **português europeu (PT-PT)**, **sem faturas por token**, com **citações rastreáveis**, **auditoria encadeada por hash** e **execução 100% local após provisionamento**.
 
-## 2. Perfis Disponíveis (`profiles/`)
-- [`entry-16gb.env`](file:///c:/Users/denio/Documents/Denio/Box/linux-edition/profiles/entry-16gb.env) — Entry (16 GB RAM): Core AI + RAG + Control Center + scans sequenciais on-demand (`Wazuh`/`Suricata`/`Zeek` desativados).
-- [`mid-32gb.env`](file:///c:/Users/denio/Documents/Denio/Box/linux-edition/profiles/mid-32gb.env) — Mid (32 GB RAM, recomendado): Core stack + modelos 7B/8B + scans agendados + AI Security + Compliance.
-- [`enterprise-64gb.env`](file:///c:/Users/denio/Documents/Denio/Box/linux-edition/profiles/enterprise-64gb.env) — Enterprise (64 GB+ RAM): Modelos maiores + workers adicionais + perfis opcionais de sensores de rede (`compose.sensors.yaml`).
+> **Nota honesta de posicionamento:** A AegisBox é ideal para PMEs reguladas, escritórios de advogados e equipas com dados sensíveis que exigem soberania, custo previsível e conformidade PT/UE. **Não** substitui modelos frontier em raciocínio geral aberto nem o ecossistema colaborativo do Microsoft 365.
 
-## 3. Segurança Operacional & Ciclo de Registo Inicial
-- Nenhum contentor da aplicação monta `/var/run/docker.sock`.
-- `api` escuta apenas em `127.0.0.1:3080` e na rede interna `aegisbox_edge`, servido automaticamente pelo contentor **Caddy** (`caddy:2.8.4-alpine`, ~20–40 MB RAM) incluído em `compose.linux.yaml` com redirecionamento HTTP→HTTPS e TLS 1.3 (CA interna persistente no volume `caddy_data`).
-- Para clientes na LAN, defina `AEGISBOX_SITE_ADDRESS` (ex.: `aegisbox.escritorio.pt` ou `:443`), `DOMAIN_CLIENT`, `DOMAIN_SERVER` e, se houver alias extra, `TTD_ALLOWED_ORIGINS` em `.env`. Para confiar na CA interna sem avisos no browser dos postos do escritório, exporte o certificado raiz com:
-  `docker compose -p aegisbox -f compose.linux.yaml cp caddy:/data/caddy/pki/authorities/local/root.crt ./aegisbox-lan-ca.crt`
-- Scripts em `scripts/` nunca substituem `.env` ou dados existentes sem confirmação explícita.
-- **Bootstrap e Fecho de Registo (obrigatório):**
-  1. `scripts/first-boot-setup.sh` gera `.env` com `ENDPOINTS=custom`, `ALLOW_SHARED_LINKS=false` e `ALLOW_REGISTRATION=true` apenas no primeiro arranque.
-  2. Crie imediatamente a conta `ADMIN` inicial no LibreChat e valide que funciona.
-  3. Execute `scripts/close-registration.sh` para gravar `ALLOW_REGISTRATION=false`, recriar apenas o contentor `api`, validar `registrationEnabled: false` via HTTP (`/api/config`) e registar auditoria em `.registration-audit.log`.
-  4. Reinícios normais (`docker compose restart api` / `systemctl restart aegisbox.service`) preservam `ALLOW_REGISTRATION=false`.
-  5. **Recuperação Administrativa:** caso necessite registar um novo utilizador após o fecho, execute `scripts/reopen-registration.sh --confirm --reason "<motivo>"`, crie a conta autorizada e volte a executar imediatamente `scripts/close-registration.sh`.
+---
 
-## 4. Modelos Soberanos PT/UE (AMALIA-9B-0626-DPO padrão + Mistral)
-O **`amalia-9b` (`AMALIA-9B-0626-DPO`, Apache 2.0 · pt-PT nativo)** é o LLM padrão em todos os perfis (`entry-16gb`, `mid-32gb`, `enterprise-64gb`) para raciocínio jurídico e documental em português europeu, mantendo `Mistral` / `Ministral` e `bge-m3:567m` disponíveis em simultâneo.
-Para descarregar e configurar automaticamente `amalia-9b`, `Mistral` e `bge-m3:567m` no contentor `ollama`:
-- `./scripts/install-eu-models.sh --profile=mid-32gb`
-- Opções adicionais: `--skip-amalia` (se pretender apenas Mistral), `--quant=Q4_K_M|Q8_0` (`Q4_K_M` padrão em 16 GB/32 GB; `Q8_0` padrão em `enterprise-64gb`) e `--with-teuken`.
+## 1. Matriz de Capacidades Reais (v2.1.4)
 
-## 5. Ingestão em Lote da Base Legal PT/UE (`AegisBox_Knowledge_Base_Completa`)
-A pasta curada com os 1 430 PDFs PT/UE fica fora do `.zip` e deve ser montada em modo só de leitura (`:ro`):
-1. **Simulação segura (`dry-run`):**
-   `./scripts/ingest-legal-kb.sh /caminho/AegisBox_Knowledge_Base_Completa --pack=core_pt_eu --dry-run`
-2. **Ingestão real (pacote jurídico/conformidade ou todos os 25 setores):**
-   - Pacote principal PT/UE: `./scripts/ingest-legal-kb.sh /caminho/AegisBox_Knowledge_Base_Completa --pack=core_pt_eu`
-   - Biblioteca integral (25 setores + minutas): `./scripts/ingest-legal-kb.sh /caminho/AegisBox_Knowledge_Base_Completa --pack=all`
+| Capacidade | Estado | Notas |
+|---|---|---|
+| Chat local (LibreChat + Ollama) | Implementado | Endpoints restritos a `custom` (`talk_data` + `ollama`), sem APIs pagas |
+| Talk to Data (RAG híbrido + citações) | Implementado | Streaming real token-a-token (`TTD_TRUE_STREAMING=true`), histórico limitado e sanitizado (últimos 2 turnos), `verify_answer_grounding()` |
+| Estúdio Documental (6 templates PT/UE) | Implementado | Excertos relevantes da biblioteca (até 20 págs. / 4 docs), rascunho determinístico + refinamento opcional Ollama |
+| Guardar rascunho editado | **Corrigido (v2.1.4)** | Envia `edited_content` verbatim sem regenerar no servidor |
+| Editar documentos existentes & versões | **Novo (v2.1.4)** | `GET/PUT /api/documents/{id}/content`, histórico `v1/v2/v3`, restauro por versão e badge `vN` na biblioteca |
+| Exportar `.DOCX`, `.MD` e `.PDF` | **Expandido (v2.1.4)** | `.docx` via `python-docx` e `.pdf` 1.4 pesquisável (PT-PT WinAnsi) sem dependências extras |
+| Comparar versões & Redline Word | **Expandido (v2.1.4)** | Diff cláusula-a-cláusula na UI + `.docx` com **Alterações Registadas reais (`w:del` / `w:ins`)** |
+| Preencher minutas Word do cliente | **Novo (v2.1.4)** | Deteta `{{campo}}` em `.docx` (parágrafos, tabelas, cabeçalhos/rodapés) e preenche preservando estilos |
+| Validação PT/UE & Parecer Redline | Implementado | Regras determinísticas, score `0–100`, exportação `.DOCX`, `.PDF`, `.MD` e **Redline Word (`w:del`/`w:ins`)** |
+| Multi-tenant PostgreSQL RLS + Auditoria | Implementado | `ENABLE` + `FORCE ROW LEVEL SECURITY`, papéis runtime `NOSUPERUSER`/`NOBYPASSRLS` |
+| Backups cifrados AES-256 + rotação | **Novo (v2.1.4)** | `backup-aegisbox.sh --encrypt --keep=7` e `restore-aegisbox.sh` com suporte `.tar.gz.enc` |
+| Firewall offline pós-provisionamento | **Novo (v2.1.4)** | `configure-offline-firewall.sh --apply` + `verify-offline-mode.sh` |
+| Curso interno (8 módulos PT-PT) | Implementado | Markdown leve acessível em `/curso` e via **Perfil → Ajuda** |
+| OCR para PDF digitalizado | Ainda não incluído | PDFs sem texto extraível são recusados com mensagem explícita |
+| Validação em mini-PC físico Debian 12 | Pendente de campo | Use `scripts/pilot-readiness-verify.sh` após instalação física |
 
-## 6. Arranque Automático, Queda de Energia e Auto-Recuperação (Systemd + Watchdog)
-O instalador `scripts/install-aegisbox-linux.sh` configura e ativa automaticamente 3 camadas de resiliência para que o AegisBox volte a subir sozinho após reinícios ou cortes elétricos:
-1. **BIOS/UEFI e UPS (nível físico):** configure na BIOS/UEFI da máquina **`Restore on AC Power Loss → Power On`** (ou equivalente *AC Back / Auto Power On*) para o equipamento ligar sozinho quando a eletricidade voltar; em servidores críticos recomenda-se UPS com encerramento limpo.
-2. **Docker + Systemd (`docker.service` + `aegisbox.service`):** ambos ativados no arranque (`systemctl enable`). No boot, `scripts/boot-aegisbox.sh` aguarda até 60 s pelo Docker Engine, executa `docker compose up -d --no-build --wait` com até 3 tentativas (absorvendo replay WAL/journal de PostgreSQL/MongoDB pós-queda de energia) e valida todos os serviços; além disso, os 8 contentores core têm `restart: unless-stopped`.
-3. **Watchdog periódico (`aegisbox-watchdog.timer`):** verifica a cada 5 minutos (`scripts/watchdog-aegisbox.sh`) se todos os 8 serviços (`mongodb`, `vectordb`, `ollama`, `rag_api`, `api`, `talk_data`, `scanner_worker`, `caddy`) estão ativos/saudáveis e recupera automaticamente qualquer serviço degradado (respeitando paragens manuais com `systemctl stop aegisbox.service`).
+---
+
+## 2. Perfis de Hardware (`profiles/`)
+
+- [`profiles/entry-16gb.env`](profiles/entry-16gb.env) — **16 GB RAM**: `RAG_CONTEXT_CHARS=2400`, `RAG_TOP_K=4`, `OLLAMA_NUM_CTX=4096`, `OLLAMA_NUM_PREDICT=512`, `TTD_MAX_FILE_MB=10`, `TTD_MAX_DOCUMENTS=200`.
+- [`profiles/mid-32gb.env`](profiles/mid-32gb.env) — **32 GB RAM (recomendado)**: `RAG_CONTEXT_CHARS=5500`, `RAG_TOP_K=6`, `OLLAMA_NUM_CTX=4096`, `OLLAMA_NUM_PREDICT=1024`, `TTD_MAX_FILE_MB=25`, `TTD_MAX_DOCUMENTS=500`.
+- [`profiles/enterprise-64gb.env`](profiles/enterprise-64gb.env) — **64 GB+ RAM**: `RAG_CONTEXT_CHARS=9000`, `RAG_TOP_K=8`, `OLLAMA_NUM_CTX=8192`, `OLLAMA_NUM_PREDICT=1536`, `TTD_MAX_FILE_MB=50`, `TTD_MAX_DOCUMENTS=2000`.
+
+---
+
+## 3. Instalação Rápida em Debian 12 Minimal
+
+1. Copie a pasta do pacote para o servidor Debian 12 e execute:
+   - `sudo ./scripts/install-aegisbox-linux.sh` *(configura Docker, `systemd`, watchdog e backups)*
+   - `./scripts/first-boot-setup.sh` *(gera `.env` com `ENDPOINTS=custom` e `ALLOW_REGISTRATION=true` temporário)*
+2. Crie imediatamente a conta `ADMIN` inicial no navegador e feche o registo público:
+   - `./scripts/close-registration.sh`
+3. Instale os modelos locais (e registe proveniência em `.models-provenance.json`):
+   - `./scripts/install-eu-models.sh --profile=mid-32gb`
+4. *(Recomendado em clientes offline)* Bloqueie egress externo da rede `aegisbox_edge`:
+   - `sudo ./scripts/configure-offline-firewall.sh --apply`
+   - `./scripts/verify-offline-mode.sh`
+5. *(Opcional)* Confirme todos os requisitos de piloto físico:
+   - `./scripts/pilot-readiness-verify.sh`
+
+Consulte o manual completo de operações em [`docs/ADMIN_OPERATIONS_MANUAL_PT.md`](docs/ADMIN_OPERATIONS_MANUAL_PT.md).
+
+---
+
+## 4. Reprodução do Frontend (`librechat-integration/dist`)
+
+O frontend pré-compilado está incluído em `librechat-integration/dist/` para permitir instalação em Linux sem Node/npm. Para recompilar a partir das fontes oficiais:
+1. Clone `https://github.com/LibreChat-AI/LibreChat.git` na tag `v0.8.9`.
+2. Aplique `librechat-integration/librechat-native.patch` e copie `librechat-integration/source-patches/client/` sobre `client/`.
+3. Execute `npm run build` em `client/` e sincronize `client/dist/` para `librechat-integration/dist/`.
+
+---
+
+## 5. Licenciamento
+
+- Código próprio: ver [`LICENSE`](LICENSE) (Proprietário / Licença de Piloto Comercial).
+- Componentes de terceiros (LibreChat MIT, MongoDB SSPL v1, modelos Apache 2.0): ver [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) e [`librechat-integration/LICENSE-LibreChat.txt`](librechat-integration/LICENSE-LibreChat.txt).

@@ -117,7 +117,7 @@ services:
         condition: service_healthy
 
   api:
-    image: aegisbox-librechat:2.1.3
+    image: aegisbox-librechat:2.1.4
     build:
       context: ./librechat-integration
       dockerfile: Dockerfile
@@ -163,12 +163,12 @@ services:
         condition: service_healthy
 
   talk_data:
-    image: aegisbox-talk-to-data:2.1.3
+    image: aegisbox-talk-to-data:2.1.4
     build:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.4}
     restart: unless-stopped
     mem_limit: ${AEGISBOX_TTD_MEM:-768m}
     cpus: ${AEGISBOX_TTD_CPUS:-1.0}
@@ -184,7 +184,13 @@ services:
       RAG_URL: http://rag_api:8000
       OLLAMA_URL: http://ollama:11434
       CHAT_MODEL: ${CHAT_MODEL:-amalia-9b}
-      RAG_CONTEXT_CHARS: ${RAG_CONTEXT_CHARS:-1800}
+      RAG_CONTEXT_CHARS: ${RAG_CONTEXT_CHARS:-5500}
+      RAG_TOP_K: ${RAG_TOP_K:-6}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-4096}
+      OLLAMA_NUM_PREDICT: ${OLLAMA_NUM_PREDICT:-1024}
+      TTD_MAX_FILE_MB: ${TTD_MAX_FILE_MB:-25}
+      TTD_MAX_DOCUMENTS: ${TTD_MAX_DOCUMENTS:-500}
+      TTD_TRUE_STREAMING: ${TTD_TRUE_STREAMING:-true}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-bge-m3:567m}
       COLLECTION_NAME: ${COLLECTION_NAME:-ia_box_bgem3_v1}
       POSTGRES_DB: librechat_rag
@@ -197,7 +203,7 @@ services:
       AEGISBOX_TENANCY_MODE: ${AEGISBOX_TENANCY_MODE:-single-tenant}
       AEGISBOX_STRICT_TENANT_MEMBERSHIP: ${AEGISBOX_STRICT_TENANT_MEMBERSHIP:-false}
       AEGISBOX_TENANT_IDS: ${AEGISBOX_TENANT_IDS:-}
-      AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+      AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.4}
       MONGODB_HOST: mongodb
       POSTGRES_HOST: vectordb
       CONTROL_CENTER_TCP_PROBES: "true"
@@ -233,12 +239,12 @@ services:
         condition: service_healthy
 
   scanner_worker:
-    image: aegisbox-scanner-worker:2.1.3
+    image: aegisbox-scanner-worker:2.1.4
     build:
       context: ./backend
       dockerfile: Dockerfile.scanner
       args:
-        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.4}
     restart: unless-stopped
     mem_limit: ${AEGISBOX_SCANNER_MEM:-1024m}
     cpus: ${AEGISBOX_SCANNER_CPUS:-1.0}
@@ -257,7 +263,7 @@ services:
       AEGISBOX_READ_ONLY_MODE: "false"
       AEGISBOX_TENANCY_MODE: ${AEGISBOX_TENANCY_MODE:-single-tenant}
       AEGISBOX_TENANT_IDS: ${AEGISBOX_TENANT_IDS:-}
-      AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+      AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.4}
       POSTGRES_HOST: vectordb
       POSTGRES_PORT: "5432"
       AEGISBOX_TARGETS_JSON: ${AEGISBOX_TARGETS_JSON:-[]}
@@ -278,7 +284,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.3}
+        AEGISBOX_RELEASE_VERSION: ${AEGISBOX_RELEASE_VERSION:-2.1.4}
     command: ["python", "-m", "talk_to_data.aegisbox.migrate"]
     restart: "no"
     security_opt:

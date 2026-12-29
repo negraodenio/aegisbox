@@ -18,6 +18,7 @@ const { Transform } = require('node:stream');
 const { createUsersAdminRouter } = require('./users-admin-router.cjs');
 
 const UPLOAD_LIMIT = 105 * 1024 * 1024;
+const CONTENT_LIMIT = 512 * 1024;
 const OTHER_LIMIT = 128 * 1024;
 const BEARER = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i;
 const ID = '[a-fA-F0-9]{32}';
@@ -28,10 +29,15 @@ const ROUTES = [
   [/^\/documents$/, ['GET', 'POST']],
   [/^\/documents\?scope=(?:all|corporate|personal|reference)$/, ['GET']],
   [/^\/documents\/templates$/, ['GET']],
-  [/^\/documents\/(?:compare|generate|export-docx)$/, ['POST']],
+  [/^\/documents\/(?:compare|compare-redline-docx|generate|export-docx|export-pdf)$/, ['POST']],
   [new RegExp(`^/documents/${ID}/validate$`), ['POST']],
-  [new RegExp(`^/documents/${ID}/validation-export(?:\\?format=(?:docx|md))?$`), ['GET']],
+  [new RegExp(`^/documents/${ID}/validation-export(?:\\?format=(?:docx|md|pdf|redline_docx))?$`), ['GET']],
   [new RegExp(`^/documents/${ID}/xray$`), ['GET']],
+  [new RegExp(`^/documents/${ID}/content$`), ['GET', 'PUT']],
+  [new RegExp(`^/documents/${ID}/versions$`), ['GET']],
+  [new RegExp(`^/documents/${ID}/versions/[1-9][0-9]{0,3}/restore$`), ['POST']],
+  [new RegExp(`^/documents/${ID}/placeholders$`), ['GET']],
+  [new RegExp(`^/documents/${ID}/fill-template$`), ['POST']],
   [new RegExp(`^/documents/${ID}$`), ['DELETE']],
   [new RegExp(`^/documents/${ID}/retry$`), ['POST']],
   [new RegExp(`^/documents/${ID}/download$`), ['GET']],
@@ -238,7 +244,11 @@ module.exports = function createCompanyDataProxy(options = {}) {
     } catch (_) { fail(403); return; }
     if (client === null) { fail(403); return; }
 
-    const limit = req.method === 'POST' && req.url === '/documents' ? UPLOAD_LIMIT : OTHER_LIMIT;
+    const isContentWrite =
+      (req.method === 'POST' && ['/documents/generate', '/documents/export-docx', '/documents/export-pdf'].includes(req.url)) ||
+      (req.method === 'PUT' && new RegExp(`^/documents/${ID}/content$`).test(req.url)) ||
+      (req.method === 'POST' && new RegExp(`^/documents/${ID}/fill-template$`).test(req.url));
+    const limit = req.method === 'POST' && req.url === '/documents' ? UPLOAD_LIMIT : (isContentWrite ? CONTENT_LIMIT : OTHER_LIMIT);
     const length = singleHeader(req, 'content-length');
     if (length === null || (length !== undefined && !/^(0|[1-9][0-9]*)$/.test(length))) {
       fail(400);

@@ -1,0 +1,1 @@
+import{i as e}from"./framer-motion.BHU2Shgg.js";import{Ol as t}from"./chat-boot.BneQx5F5.js";import{Pr as n}from"./utils.CGdMnRgY.js";var r=e();function i({provider:e,imageURL:i,size:a=20,className:o,model:s,alt:c=``}){return i?(0,r.jsx)(`img`,{src:i,alt:c,width:a,height:a,className:n(`object-contain`,o)}):(0,r.jsx)(t,{provider:e,model:s,size:a,className:o})}export{i as t};

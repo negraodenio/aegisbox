@@ -1,15 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Verified Linux Restore Script (requires explicit --confirm to protect active data)
+# Verified Linux Restore Script (supports plain directory or AES-256 .tar.gz.enc)
 if [[ "${1:-}" == "" || "${2:-}" != "--confirm" ]]; then
-  echo "Uso: $0 <caminho-do-backup> --confirm" >&2
+  echo "Uso: $0 <caminho-do-backup-ou-.tar.gz.enc> --confirm" >&2
   echo "ATENÇÃO: Execução abortada por segurança sem --confirm." >&2
   exit 1
 fi
 
-BACKUP_DIR="$1"
+INPUT_PATH="$1"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+TMP_EXTRACT=""
+cleanup() {
+  if [[ -n "${TMP_EXTRACT}" && -d "${TMP_EXTRACT}" ]]; then
+    rm -rf "${TMP_EXTRACT}"
+  fi
+}
+trap cleanup EXIT
+
+if [[ -f "${INPUT_PATH}" && "${INPUT_PATH}" == *.enc ]]; then
+  PASS_FILE="${AEGISBOX_BACKUP_PASSPHRASE_FILE:-}"
+  if [[ -z "${PASS_FILE}" || ! -f "${PASS_FILE}" ]]; then
+    echo "ERROR: Backup cifrado exige AEGISBOX_BACKUP_PASSPHRASE_FILE." >&2
+    exit 1
+  fi
+  if [[ -f "${INPUT_PATH}.sha256" ]]; then
+    sha256sum -c "${INPUT_PATH}.sha256"
+  fi
+  TMP_EXTRACT="$(mktemp -d)"
+  chmod 0700 "${TMP_EXTRACT}"
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:${PASS_FILE}" -in "${INPUT_PATH}" | tar -xzf - -C "${TMP_EXTRACT}"
+  BACKUP_DIR="$(find "${TMP_EXTRACT}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+else
+  BACKUP_DIR="${INPUT_PATH}"
+fi
 
 if [[ ! -f "${BACKUP_DIR}/SHA256SUMS" ]]; then
   echo "ERROR: SHA256SUMS não encontrado em ${BACKUP_DIR}" >&2

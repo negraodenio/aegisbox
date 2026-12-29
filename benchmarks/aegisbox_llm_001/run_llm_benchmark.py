@@ -298,7 +298,7 @@ def main() -> int:
 
     model_reports = []
     for model_name in requested_models:
-        tag_meta = installed_map.get(model_name)
+        tag_meta = installed_map.get(model_name) or installed_map.get(f"{model_name}:latest")
         if not tag_meta:
             model_reports.append(
                 {
@@ -315,6 +315,7 @@ def main() -> int:
         per_question = []
         cat_buckets: dict[str, list[dict]] = defaultdict(list)
 
+        model_error: str | None = None
         for q in questions:
             ctx_blocks = []
             for did in q["doc_ids"]:
@@ -331,7 +332,18 @@ def main() -> int:
                 "options": {"num_ctx": 4096, "num_predict": 384, "temperature": 0.1},
             }
             t0 = time.perf_counter()
-            resp = transport.request_json("POST", "/api/chat", payload, timeout=240)
+            try:
+                resp = transport.request_json("POST", "/api/chat", payload, timeout=240)
+            except Exception as exc:
+                model_error = f"{type(exc).__name__}: {str(exc)[:400]}"
+                try:
+                    ps_resp = transport.request_json("GET", "/api/ps", timeout=15)
+                    for pm in ps_resp.get("models") or []:
+                        if pm.get("name") in (model_name, f"{model_name}:latest"):
+                            peak_mem_bytes = max(peak_mem_bytes, int(pm.get("size") or 0))
+                except Exception:
+                    pass
+                break
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             answer = ((resp.get("message") or {}).get("content") or "").strip()
             eval_count = int(resp.get("eval_count") or 0)
@@ -341,7 +353,7 @@ def main() -> int:
             try:
                 ps_resp = transport.request_json("GET", "/api/ps", timeout=15)
                 for pm in ps_resp.get("models") or []:
-                    if pm.get("name") == model_name:
+                    if pm.get("name") in (model_name, f"{model_name}:latest"):
                         peak_mem_bytes = max(peak_mem_bytes, int(pm.get("size") or 0))
             except Exception:
                 pass
@@ -362,6 +374,20 @@ def main() -> int:
             latencies.append(elapsed_ms)
             if tps > 0:
                 tok_rates.append(tps)
+
+        if model_error is not None:
+            model_reports.append(
+                {
+                    "model": model_name,
+                    "status": "TIMED_OUT_OR_ERROR",
+                    "questions_completed": len(per_question),
+                    "peak_memory_bytes": peak_mem_bytes,
+                    "peak_memory_gb": round(peak_mem_bytes / (1024**3), 3),
+                    "error": model_error,
+                    "note": "Model hit runtime timeout/error; partial scores never extrapolated or simulated.",
+                }
+            )
+            continue
 
         unans_rows = [r for r in per_question if r["unanswerable"]]
         pt_rows = [r for r in per_question if r["pt_pt_score"] is not None]

@@ -4,9 +4,11 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+import os
 import sqlite3
 import threading
 import time
+import uuid
 
 from .tenancy import TenantIsolationError, safe_tenant_path, validate_tenant_id
 
@@ -19,6 +21,7 @@ def public_document(row, *, viewer_user_id: str | None = None):
     data = {key: row[key] for key in ("id", "name", "size", "status", "error", "created_at", "updated_at")}
     data["scope"] = row.get("scope") or "corporate"
     data["is_owner"] = bool(viewer_user_id and row.get("owner_user_id") == viewer_user_id)
+    data["version_number"] = int(row.get("version_number") or 1)
     if row.get("sector"):
         data["sector"] = row["sector"]
     if row.get("classification"):
@@ -54,6 +57,20 @@ _CATALOG_SCHEMA_DDL = '''
         created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS document_scopes_ns_idx ON document_scopes(namespace, scope, owner_user_id);
+    CREATE TABLE IF NOT EXISTS document_versions (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        namespace TEXT NOT NULL,
+        version_number INTEGER NOT NULL,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        extension TEXT NOT NULL,
+        actor_id TEXT,
+        change_note TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(namespace, document_id, version_number)
+    );
+    CREATE INDEX IF NOT EXISTS document_versions_ns_doc_idx ON document_versions(namespace, document_id, version_number DESC);
 '''
 
 _CATALOG_REQUIRED_COLUMNS = {
@@ -212,6 +229,24 @@ class Catalog:
             self.db.execute(
                 "CREATE INDEX IF NOT EXISTS document_scopes_ns_idx ON document_scopes(namespace, scope, owner_user_id)"
             )
+            self.db.execute(
+                """CREATE TABLE IF NOT EXISTS document_versions (
+                    id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    namespace TEXT NOT NULL,
+                    version_number INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    extension TEXT NOT NULL,
+                    actor_id TEXT,
+                    change_note TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(namespace, document_id, version_number)
+                )"""
+            )
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS document_versions_ns_doc_idx ON document_versions(namespace, document_id, version_number DESC)"
+            )
             self.db.commit()
 
     def _ns(self, tenant_id: str | None = None) -> str:
@@ -261,12 +296,23 @@ class Catalog:
                 )
         except sqlite3.OperationalError:
             scope_map = {}
+        ver_map: dict[str, int] = {}
+        try:
+            ver_rows = self.db.execute(
+                "SELECT document_id, MAX(version_number) AS max_ver FROM document_versions WHERE namespace=? GROUP BY document_id",
+                (ns,),
+            ).fetchall()
+            for vr in ver_rows:
+                ver_map[str(vr["document_id"])] = int(vr["max_ver"] or 1)
+        except sqlite3.OperationalError:
+            ver_map = {}
         for row in rows:
             scope, owner, sector, classification = scope_map.get(str(row["id"]), ("corporate", None, None, None))
             row["scope"] = scope
             row["owner_user_id"] = owner
             row["sector"] = sector
             row["classification"] = classification
+            row["version_number"] = ver_map.get(str(row["id"]), 1)
         return rows
 
     def get(self, identifier, *, tenant_id: str | None = None):
@@ -444,12 +490,170 @@ class Catalog:
             return legacy_candidate
         return isolated
 
+    def version_path(self, document_id: str, version_number: int, extension: str, *, tenant_id: str | None = None) -> Path:
+        ns = self._ns(tenant_id)
+        safe_ext = str(extension or ".md")
+        if not safe_ext.startswith("."):
+            safe_ext = "." + safe_ext
+        path = safe_tenant_path(self.data_dir, ns, "versions", str(document_id), f"v{int(version_number)}{safe_ext}")
+        if not self.read_only:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def current_version_number(self, document_id: str, *, tenant_id: str | None = None) -> int:
+        ns = self._ns(tenant_id)
+        with self.lock:
+            try:
+                row = self.db.execute(
+                    "SELECT MAX(version_number) AS max_ver FROM document_versions WHERE namespace=? AND document_id=?",
+                    (ns, document_id),
+                ).fetchone()
+                return int(row["max_ver"]) if row and row["max_ver"] is not None else 1
+            except sqlite3.OperationalError:
+                return 1
+
+    def list_versions(self, document_id: str, *, tenant_id: str | None = None) -> list[dict]:
+        ns = self._ns(tenant_id)
+        with self.lock:
+            try:
+                rows = self.db.execute(
+                    """SELECT id, document_id, version_number, size, sha256, extension, actor_id, change_note, created_at
+                       FROM document_versions WHERE namespace=? AND document_id=? ORDER BY version_number DESC""",
+                    (ns, document_id),
+                ).fetchall()
+                return [dict(r) for r in rows]
+            except sqlite3.OperationalError:
+                return []
+
+    def record_version(
+        self,
+        document_id: str,
+        version_number: int,
+        size: int,
+        sha256: str,
+        extension: str,
+        actor_id: str | None,
+        change_note: str | None = None,
+        *,
+        created_at: str | None = None,
+        tenant_id: str | None = None,
+    ) -> dict:
+        ns = self._ns(tenant_id)
+        vid = uuid.uuid4().hex
+        stamp = created_at or now()
+        note = str(change_note).strip()[:280] if change_note else None
+        with self.transaction() as db:
+            db.execute(
+                """INSERT INTO document_versions(id, document_id, namespace, version_number, size, sha256, extension, actor_id, change_note, created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (vid, document_id, ns, int(version_number), int(size), str(sha256), str(extension), actor_id, note, stamp),
+            )
+        return {
+            "id": vid,
+            "document_id": document_id,
+            "version_number": int(version_number),
+            "size": int(size),
+            "sha256": str(sha256),
+            "extension": str(extension),
+            "actor_id": actor_id,
+            "change_note": note,
+            "created_at": stamp,
+        }
+
+    def update_document_content(
+        self,
+        document_id: str,
+        new_bytes: bytes,
+        new_sha256: str,
+        actor_id: str | None,
+        change_note: str | None = None,
+        *,
+        tenant_id: str | None = None,
+    ) -> dict:
+        """Atomically snapshot previous version (if first edit), persist new bytes, record version N+1, and requeue."""
+        if self.read_only:
+            raise RuntimeError("O catálogo foi aberto em modo read-only.")
+        ns = self._ns(tenant_id)
+        row = self.get(document_id, tenant_id=ns)
+        if not row:
+            raise FileNotFoundError("Documento não encontrado.")
+        other = self.by_hash(new_sha256, tenant_id=ns)
+        if other and other != document_id:
+            raise ValueError("Já existe outro documento com exatamente o mesmo conteúdo na biblioteca.")
+
+        ext = str(row["extension"])
+        active_path = self.path(row, tenant_id=ns)
+        existing_versions = self.list_versions(document_id, tenant_id=ns)
+        if not existing_versions:
+            v1_path = self.version_path(document_id, 1, ext, tenant_id=ns)
+            if active_path.is_file() and not v1_path.exists():
+                old_bytes = active_path.read_bytes()
+                tmp_v1 = v1_path.with_suffix(v1_path.suffix + ".part")
+                with tmp_v1.open("wb") as fh:
+                    fh.write(old_bytes)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_v1, v1_path)
+            self.record_version(
+                document_id,
+                1,
+                int(row["size"]),
+                str(row["sha256"]),
+                ext,
+                row.get("owner_user_id") or actor_id,
+                "Versão inicial",
+                created_at=str(row["created_at"]),
+                tenant_id=ns,
+            )
+            next_ver = 2
+        else:
+            next_ver = max(int(v["version_number"]) for v in existing_versions) + 1
+
+        new_ver_path = self.version_path(document_id, next_ver, ext, tenant_id=ns)
+        tmp_ver = new_ver_path.with_suffix(new_ver_path.suffix + ".part")
+        tmp_active = active_path.with_suffix(active_path.suffix + ".part")
+        try:
+            with tmp_ver.open("wb") as fh:
+                fh.write(new_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_ver, new_ver_path)
+            active_path.parent.mkdir(parents=True, exist_ok=True)
+            with tmp_active.open("wb") as fh:
+                fh.write(new_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_active, active_path)
+        except BaseException:
+            tmp_ver.unlink(missing_ok=True)
+            tmp_active.unlink(missing_ok=True)
+            raise
+
+        stamp = now()
+        note = str(change_note).strip()[:280] if change_note else f"Atualização v{next_ver}"
+        with self.transaction() as db:
+            db.execute(
+                "UPDATE documents SET size=?, sha256=?, status='queued', error=NULL, updated_at=?, next_attempt=0 WHERE namespace=? AND id=?",
+                (len(new_bytes), new_sha256, stamp, ns, document_id),
+            )
+            db.execute(
+                """INSERT INTO document_versions(id, document_id, namespace, version_number, size, sha256, extension, actor_id, change_note, created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (uuid.uuid4().hex, document_id, ns, next_ver, len(new_bytes), new_sha256, ext, actor_id, note, stamp),
+            )
+            self.audit(db, document_id, f"updated_v{next_ver}", actor_id, tenant_id=ns)
+        return self.get(document_id, tenant_id=ns)
+
     def remove(self, identifier, actor=None, *, tenant_id: str | None = None):
         ns = self._ns(tenant_id)
         with self.transaction() as db:
             db.execute("DELETE FROM documents WHERE namespace=? AND id=?", (ns, identifier))
             try:
                 db.execute("DELETE FROM document_scopes WHERE namespace=? AND document_id=?", (ns, identifier))
+            except sqlite3.OperationalError:
+                pass
+            try:
+                db.execute("DELETE FROM document_versions WHERE namespace=? AND document_id=?", (ns, identifier))
             except sqlite3.OperationalError:
                 pass
             self.audit(db, identifier, "deleted", actor, tenant_id=ns)

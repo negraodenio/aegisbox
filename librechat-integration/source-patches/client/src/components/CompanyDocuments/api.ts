@@ -11,11 +11,54 @@ export interface CompanyDocument {
   status: string;
   scope?: DocumentScope;
   is_owner?: boolean;
+  version_number?: number;
   sector?: string | null;
   classification?: string | null;
   error?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface DocumentVersionInfo {
+  id: string;
+  document_id: string;
+  version_number: number;
+  size: number;
+  sha256: string;
+  extension: string;
+  actor_id?: string | null;
+  change_note?: string | null;
+  created_at: string;
+}
+
+export interface DocumentContentResponse {
+  document_id: string;
+  name: string;
+  extension: string;
+  scope: DocumentScope;
+  editable: boolean;
+  version_number: number;
+  content: string;
+  versions: DocumentVersionInfo[];
+}
+
+export interface DocumentVersionsResponse {
+  document_id: string;
+  current_version: number;
+  versions: DocumentVersionInfo[];
+}
+
+export interface DocumentUpdateContentResponse {
+  document: CompanyDocument;
+  version_number: number;
+  versions: DocumentVersionInfo[];
+}
+
+export interface ClauseDiffItem {
+  index: number;
+  type: 'equal' | 'added' | 'removed' | 'modified';
+  left_text: string;
+  right_text: string;
 }
 
 export interface CompanyAccess {
@@ -124,6 +167,8 @@ export interface CompareResponse {
   left: { id: string; name: string; compliance?: ComplianceAssessment | null };
   right: { id: string; name: string; compliance?: ComplianceAssessment | null };
   differences: Array<{ dimension: string; only_in_left: string[]; only_in_right: string[] }>;
+  clause_diffs?: ClauseDiffItem[];
+  diff_summary?: { added: number; removed: number; modified: number; unchanged: number };
   shared_references: string[];
   identical_text: boolean;
   disclaimer: string;
@@ -168,6 +213,7 @@ export interface GenerateDraftPayload {
   frameworks?: string[];
   reference_doc_ids?: string[];
   use_ai?: boolean;
+  edited_content?: string;
   save_scope?: 'personal' | 'corporate';
 }
 
@@ -269,7 +315,11 @@ export const companyApi = {
     }),
   xray: (id: string, signal?: AbortSignal) =>
     json<DocumentXrayResponse>(`${documentPath(id)}/xray`, { signal, cache: 'no-store' }),
-  downloadValidationReport: async (id: string, format: 'docx' | 'md', signal?: AbortSignal) => {
+  downloadValidationReport: async (
+    id: string,
+    format: 'docx' | 'md' | 'pdf' | 'redline_docx',
+    signal?: AbortSignal,
+  ) => {
     const result = await response(`${documentPath(id)}/validation-export?format=${format}`, {
       signal,
     });
@@ -284,6 +334,15 @@ export const companyApi = {
       body: JSON.stringify({ left_document_id: left, right_document_id: right }),
       signal,
     }),
+  compareRedlineDocx: async (left: string, right: string, signal?: AbortSignal) => {
+    const result = await response('/documents/compare-redline-docx', {
+      method: 'POST',
+      headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ left_document_id: left, right_document_id: right }),
+      signal,
+    });
+    return result.blob();
+  },
   generateDraft: (payload: GenerateDraftPayload, signal?: AbortSignal) =>
     json<GenerateDraftResponse>('/documents/generate', {
       method: 'POST',
@@ -300,6 +359,76 @@ export const companyApi = {
     });
     return result.blob();
   },
+  exportPdf: async (title: string, content: string, signal?: AbortSignal) => {
+    const result = await response('/documents/export-pdf', {
+      method: 'POST',
+      headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, content }),
+      signal,
+    });
+    return result.blob();
+  },
+  getContent: (id: string, signal?: AbortSignal) =>
+    json<DocumentContentResponse>(`${documentPath(id)}/content`, { signal, cache: 'no-store' }),
+  updateContent: (
+    id: string,
+    content: string,
+    changeNote?: string,
+    signal?: AbortSignal,
+  ) =>
+    json<DocumentUpdateContentResponse>(`${documentPath(id)}/content`, {
+      method: 'PUT',
+      headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, change_note: changeNote || undefined }),
+      signal,
+    }),
+  listVersions: (id: string, signal?: AbortSignal) =>
+    json<DocumentVersionsResponse>(`${documentPath(id)}/versions`, { signal, cache: 'no-store' }),
+  restoreVersion: (id: string, versionNumber: number, signal?: AbortSignal) =>
+    json<DocumentUpdateContentResponse>(`${documentPath(id)}/versions/${versionNumber}/restore`, {
+      method: 'POST',
+      headers: mutationHeaders,
+      signal,
+    }),
+  getPlaceholders: (id: string, signal?: AbortSignal) =>
+    json<{ document_id: string; name: string; placeholders: string[] }>(
+      `${documentPath(id)}/placeholders`,
+      { signal, cache: 'no-store' },
+    ),
+  fillTemplateBlob: async (
+    id: string,
+    values: Record<string, string>,
+    outputName?: string,
+    signal?: AbortSignal,
+  ) => {
+    const result = await response(`${documentPath(id)}/fill-template`, {
+      method: 'POST',
+      headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ values, output_name: outputName || undefined }),
+      signal,
+    });
+    return result.blob();
+  },
+  fillTemplateSave: (
+    id: string,
+    values: Record<string, string>,
+    saveScope: 'personal' | 'corporate',
+    outputName?: string,
+    signal?: AbortSignal,
+  ) =>
+    json<{ replaced: number; saved_document: CompanyDocument }>(
+      `${documentPath(id)}/fill-template`,
+      {
+        method: 'POST',
+        headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          values,
+          output_name: outputName || undefined,
+          save_scope: saveScope,
+        }),
+        signal,
+      },
+    ),
 };
 
 export function saveBlob(blob: Blob, filename: string) {

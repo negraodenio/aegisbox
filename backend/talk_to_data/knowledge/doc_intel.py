@@ -6,6 +6,7 @@ proposed revisions, and human ACCEPT / REJECT / DEFER decisions.
 """
 from __future__ import annotations
 
+import difflib
 import re
 from typing import Any
 import uuid
@@ -809,6 +810,64 @@ def analyze_catalog_document(
     return res
 
 
+def _split_diff_clauses(text: str) -> list[str]:
+    """Split text into normalized paragraphs/clauses for reliable diffing."""
+    raw_blocks = re.split(r"\n\s*\n+", (text or "").strip())
+    clauses: list[str] = []
+    for blk in raw_blocks:
+        lines = [ln.strip() for ln in blk.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        if len(lines) > 1 and all(re.match(r"^(?:[-*#]|[0-9]+[.)]|Cl[áa]usula\b|Art(?:igo|\.)\b)", ln, re.IGNORECASE) for ln in lines):
+            clauses.extend(lines)
+        else:
+            clauses.append(" ".join(lines))
+    return clauses
+
+
+def compute_clause_diffs(left_text: str, right_text: str) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Compute paragraph/clause-level diff using SequenceMatcher."""
+    left_clauses = _split_diff_clauses(left_text)
+    right_clauses = _split_diff_clauses(right_text)
+    matcher = difflib.SequenceMatcher(None, left_clauses, right_clauses)
+    diffs: list[dict[str, Any]] = []
+    summary = {"added": 0, "removed": 0, "modified": 0, "unchanged": 0}
+    idx = 0
+    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+        if op == "equal":
+            for k in range(i2 - i1):
+                idx += 1
+                diffs.append({"index": idx, "type": "equal", "left_text": left_clauses[i1 + k], "right_text": right_clauses[j1 + k]})
+                summary["unchanged"] += 1
+        elif op == "delete":
+            for k in range(i1, i2):
+                idx += 1
+                diffs.append({"index": idx, "type": "removed", "left_text": left_clauses[k], "right_text": ""})
+                summary["removed"] += 1
+        elif op == "insert":
+            for k in range(j1, j2):
+                idx += 1
+                diffs.append({"index": idx, "type": "added", "left_text": "", "right_text": right_clauses[k]})
+                summary["added"] += 1
+        elif op == "replace":
+            l_slice = left_clauses[i1:i2]
+            r_slice = right_clauses[j1:j2]
+            pair_count = min(len(l_slice), len(r_slice))
+            for k in range(pair_count):
+                idx += 1
+                diffs.append({"index": idx, "type": "modified", "left_text": l_slice[k], "right_text": r_slice[k]})
+                summary["modified"] += 1
+            for k in range(pair_count, len(l_slice)):
+                idx += 1
+                diffs.append({"index": idx, "type": "removed", "left_text": l_slice[k], "right_text": ""})
+                summary["removed"] += 1
+            for k in range(pair_count, len(r_slice)):
+                idx += 1
+                diffs.append({"index": idx, "type": "added", "left_text": "", "right_text": r_slice[k]})
+                summary["added"] += 1
+    return diffs, summary
+
+
 def compare_catalog_documents(
     *,
     catalog: Any,
@@ -816,7 +875,7 @@ def compare_catalog_documents(
     right_document_id: str,
     tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compare two catalog documents non-destructively (dates, values, legal refs, annexes, clauses)."""
+    """Compare two catalog documents non-destructively (dates, values, legal refs, annexes, and clause-level diff)."""
     cat_tid = tenant_id if (tenant_id is not None and getattr(catalog, "multi_tenant", False)) else None
     left = catalog.get(left_document_id, tenant_id=cat_tid)
     right = catalog.get(right_document_id, tenant_id=cat_tid)
@@ -854,10 +913,14 @@ def compare_catalog_documents(
             "only_in_right": sorted(right_dates - left_dates),
         })
 
+    clause_diffs, diff_summary = compute_clause_diffs(left_txt, right_txt)
+
     return {
         "left": {"id": left["id"], "name": left["name"], "elements": l_el},
         "right": {"id": right["id"], "name": right["name"], "elements": r_el},
         "differences": differences,
+        "clause_diffs": clause_diffs,
+        "diff_summary": diff_summary,
         "shared_references": sorted(left_refs & right_refs),
         "identical_text": left_txt.strip() == right_txt.strip(),
         "disclaimer": DISCLAIMER_DOC_INTEL,
