@@ -32,3 +32,12 @@ update-signing-private.*
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Offline VM bundle & large binaries
+dist-vm-bundle/
+vm-bundle/images/
+vm-bundle/debs/
+vm-bundle/models/
+*.tar.gz
+*.gguf
+*.deb
