@@ -123,6 +123,9 @@ const ROUTES = [
   [/^\/support\/sessions$/, ['GET', 'POST']],
   [/^\/support\/sessions\/access$/, ['POST']],
   [/^\/support\/sessions\/sup-[a-fA-F0-9]{12}\/revoke$/, ['POST']],
+  [/^\/support\/alerts$/, ['GET']],
+  [/^\/support\/alerts\/policy$/, ['PATCH']],
+  [/^\/support\/monthly-report(?:\?[A-Za-z0-9_.=&%-]{1,120})?$/, ['GET']],
 ];
 const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'content-length', 'cache-control'];
 const MESSAGES = {

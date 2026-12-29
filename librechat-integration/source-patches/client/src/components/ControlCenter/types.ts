@@ -118,6 +118,42 @@ export interface SupportSessionsData {
   sessions: SupportSessionRecord[];
 }
 
+export interface HealthAlertRuleMap {
+  backup_failed: boolean;
+  disk_high: boolean;
+  cert_expiring: boolean;
+  update_pending_stale: boolean;
+  healthcheck_failed: boolean;
+}
+
+export interface HealthAlertPolicy {
+  enabled: boolean;
+  disk_threshold_pct: number;
+  cert_warn_days: number;
+  update_stale_days: number;
+  rules: HealthAlertRuleMap;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface HealthAlertItem {
+  rule: keyof HealthAlertRuleMap | string;
+  severity: 'info' | 'warning' | 'critical' | string;
+  title: string;
+  detail: string;
+  metric: Record<string, unknown>;
+  detected_at: string;
+}
+
+export interface HealthAlertsData {
+  opt_in_enabled: boolean;
+  dispatch_allowed: boolean;
+  triggered_count: number;
+  alerts: HealthAlertItem[];
+  policy: HealthAlertPolicy;
+  privacy_guarantee: string;
+}
+
 export interface AccessGroupRecord {
   id: string;
   name: string;

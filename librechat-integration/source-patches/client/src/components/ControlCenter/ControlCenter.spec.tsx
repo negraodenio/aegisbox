@@ -1060,4 +1060,76 @@ describe('ControlCenter v1.0 sections & auth states', () => {
     fireEvent.click(screen.getByRole('button', { name: /Cortar sessão imediatamente/i }));
     await waitFor(() => expect(screen.queryByTestId('active-support-session-banner')).not.toBeInTheDocument());
   });
+
+  it('allows ADMIN to toggle opt-in health alerts and preview local monthly report', async () => {
+    const snapshot = sampleSnapshot();
+    let enabled = false;
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/support/sessions')) {
+        return { ok: true, json: async () => ({ active_session: null, sessions: [] }) };
+      }
+      if (url.includes('/support/alerts/policy') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body || '{}'));
+        if (typeof body.enabled === 'boolean') enabled = body.enabled;
+      }
+      if (url.includes('/support/alerts')) {
+        return {
+          ok: true,
+          json: async () => ({
+            opt_in_enabled: enabled,
+            dispatch_allowed: enabled,
+            triggered_count: 1,
+            alerts: [
+              {
+                rule: 'disk_high',
+                severity: 'warning',
+                title: 'Espaço em disco elevado (88%)',
+                detail: 'Acima de 85%.',
+                metric: { used_pct: 88, threshold_pct: 85 },
+                detected_at: '2026-12-29T10:00:00Z',
+              },
+            ],
+            policy: {
+              enabled,
+              disk_threshold_pct: 85,
+              cert_warn_days: 30,
+              update_stale_days: 30,
+              rules: {
+                backup_failed: true,
+                disk_high: true,
+                cert_expiring: true,
+                update_pending_stale: true,
+                healthcheck_failed: true,
+              },
+            },
+            privacy_guarantee: 'Apenas metadados de saúde.',
+          }),
+        };
+      }
+      if (url.includes('/support/monthly-report?format=markdown')) {
+        return {
+          ok: true,
+          text: async () => '# Relatório Mensal AegisBox — 2026-12\n\nSem conteúdo do cliente.',
+        };
+      }
+      return { ok: true, json: async () => snapshot };
+    });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Suporte & Diagnóstico/i }));
+    expect(await screen.findByTestId('support-alerts-panel')).toBeInTheDocument();
+
+    const optInToggle = screen.getByLabelText('Ativar alertas de saúde opt-in') as HTMLInputElement;
+    expect(optInToggle.checked).toBe(false);
+    expect(await screen.findByText(/Espaço em disco elevado/)).toBeInTheDocument();
+
+    fireEvent.click(optInToggle);
+    await waitFor(() => expect(optInToggle.checked).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: /Pré-visualizar Markdown/i }));
+    expect(await screen.findByTestId('support-monthly-report-preview')).toHaveTextContent(
+      'Relatório Mensal AegisBox — 2026-12',
+    );
+  });
 });

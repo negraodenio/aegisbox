@@ -281,6 +281,60 @@ export async function revokeSupportSession(sessionId: string) {
   );
 }
 
+export async function fetchHealthAlerts() {
+  const response = await request.authenticatedFetch('/api/company-data/support/alerts', {
+    method: 'GET',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library' },
+  });
+  return handleResponse<import('./types').HealthAlertsData>(
+    response,
+    'Falha ao consultar alertas de saúde',
+  );
+}
+
+export async function updateHealthAlertsPolicy(payload: {
+  enabled?: boolean;
+  disk_threshold_pct?: number;
+  cert_warn_days?: number;
+  update_stale_days?: number;
+  rules?: Partial<import('./types').HealthAlertRuleMap>;
+}) {
+  const response = await request.authenticatedFetch('/api/company-data/support/alerts/policy', {
+    method: 'PATCH',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<import('./types').HealthAlertsData>(
+    response,
+    'Falha ao guardar política de alertas de saúde',
+  );
+}
+
+export async function fetchMonthlyReport(format: 'json' | 'markdown' | 'pdf', month?: string) {
+  const params = new URLSearchParams({ format });
+  if (month) params.set('month', month);
+  const response = await request.authenticatedFetch(
+    `/api/company-data/support/monthly-report?${params.toString()}`,
+    {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library' },
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: Falha ao gerar relatório mensal.`);
+  }
+  if (format === 'json') {
+    return (await response.json()) as Record<string, unknown>;
+  }
+  if (format === 'markdown') {
+    return await response.text();
+  }
+  return await response.blob();
+}
+
 export async function fetchUpdatesStatus() {
   const response = await request.authenticatedFetch('/api/company-data/updates/status', {
     method: 'GET',
@@ -988,6 +1042,8 @@ const AUDIT_LABELS: Record<string, string> = {
   sovereignty_record_updated: 'Registo de soberania atualizado',
   ai_security_assessment_executed: 'Avaliação AI Security executada',
   tenant_access_denied: 'Acesso inter-tenant bloqueado',
+  alerts_policy_updated: 'Política de alertas de saúde atualizada',
+  monthly_report_generated: 'Relatório mensal local gerado',
   scan_completed: 'Verificação de segurança concluída',
   scan_queued: 'Verificação de segurança iniciada',
 };

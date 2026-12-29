@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Bell,
   Download,
   FileSearch,
+  FileText,
   KeyRound,
   LifeBuoy,
   ShieldCheck,
@@ -10,12 +12,23 @@ import {
 import { Button } from '@librechat/client';
 import {
   createSupportSession,
+  fetchHealthAlerts,
+  fetchMonthlyReport,
   fetchSupportDiagnosticsPreview,
   fetchSupportSessions,
   formatTimestamp,
   revokeSupportSession,
+  updateHealthAlertsPolicy,
 } from '../api';
-import type { SupportSessionRecord, SupportSessionsData } from '../types';
+import type { HealthAlertRuleMap, HealthAlertsData, SupportSessionRecord, SupportSessionsData } from '../types';
+
+const RULE_LABELS: Array<{ key: keyof HealthAlertRuleMap; label: string }> = [
+  { key: 'backup_failed', label: 'Backup falhado' },
+  { key: 'disk_high', label: 'Disco acima do limiar (>85%)' },
+  { key: 'cert_expiring', label: 'Certificado a expirar (≤30 dias)' },
+  { key: 'update_pending_stale', label: 'Atualização pendente (>30 dias)' },
+  { key: 'healthcheck_failed', label: 'Healthcheck falhado / rollback' },
+];
 
 export default function SupportSection({
   onActiveSessionChange,
@@ -24,6 +37,8 @@ export default function SupportSection({
 }) {
   const [sessionsData, setSessionsData] = useState<SupportSessionsData | null>(null);
   const [diagPreview, setDiagPreview] = useState<Record<string, unknown> | null>(null);
+  const [alertsData, setAlertsData] = useState<HealthAlertsData | null>(null);
+  const [monthlyMd, setMonthlyMd] = useState('');
   const [ttlMinutes, setTtlMinutes] = useState(30);
   const [reason, setReason] = useState('');
   const [issuedCode, setIssuedCode] = useState('');
@@ -41,9 +56,91 @@ export default function SupportSection({
     }
   }, [onActiveSessionChange]);
 
+  const loadAlerts = useCallback(async () => {
+    try {
+      const res = await fetchHealthAlerts();
+      if (res && res.policy && res.policy.rules) {
+        setAlertsData(res);
+      }
+    } catch {
+      // Keep UI functional when alerts endpoint is unavailable in older mocks
+    }
+  }, []);
+
   useEffect(() => {
     void loadSessions();
-  }, [loadSessions]);
+    void loadAlerts();
+  }, [loadSessions, loadAlerts]);
+
+  const handleToggleAlertsOptIn = async (nextEnabled: boolean) => {
+    setBusy('alerts');
+    setErr('');
+    setMsg('');
+    try {
+      const res = await updateHealthAlertsPolicy({ enabled: nextEnabled });
+      setAlertsData(res);
+      setMsg(
+        nextEnabled
+          ? 'Alertas opt-in de saúde ativados (apenas metadados, registado na auditoria).'
+          : 'Alertas opt-in de saúde desativados (registado na auditoria).',
+      );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao atualizar política de alertas.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleToggleAlertRule = async (key: keyof HealthAlertRuleMap, nextValue: boolean) => {
+    setBusy(`rule-${key}`);
+    setErr('');
+    try {
+      const res = await updateHealthAlertsPolicy({ rules: { [key]: nextValue } });
+      setAlertsData(res);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao atualizar regra de alerta.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handlePreviewMonthlyMd = async () => {
+    setBusy('rep-md');
+    setErr('');
+    setMsg('');
+    try {
+      const md = (await fetchMonthlyReport('markdown')) as string;
+      setMonthlyMd(md);
+      setMsg('Relatório mensal gerado localmente. O envio é sempre decisão do cliente.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao gerar relatório mensal.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleDownloadMonthly = async (format: 'pdf' | 'json') => {
+    setBusy(`rep-${format}`);
+    setErr('');
+    try {
+      const data = await fetchMonthlyReport(format);
+      const blob =
+        format === 'pdf'
+          ? (data as Blob)
+          : new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `aegisbox-relatorio-mensal.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setMsg(`Relatório mensal (${format.toUpperCase()}) transferido localmente.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao descarregar relatório mensal.');
+    } finally {
+      setBusy('');
+    }
+  };
 
   const handleGenerateDiag = async () => {
     setBusy('diag');
@@ -231,6 +328,102 @@ export default function SupportSection({
               Gerar código temporário
             </Button>
           </div>
+        </section>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* Opt-in health alerts */}
+        <section
+          data-testid="support-alerts-panel"
+          className="border-border-light bg-surface-secondary rounded-xl border p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <Bell className="h-4 w-4" /> Alertas de Saúde (Opt-in)
+            </h3>
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                aria-label="Ativar alertas de saúde opt-in"
+                checked={Boolean(alertsData?.policy?.enabled)}
+                disabled={busy === 'alerts' || !alertsData}
+                onChange={(e) => void handleToggleAlertsOptIn(e.target.checked)}
+              />
+              <span>{alertsData?.policy?.enabled ? 'Ativos' : 'Desativados'}</span>
+            </label>
+          </div>
+          <p className="text-text-secondary mt-1 text-xs">
+            Desativados por omissão e auditados. Contêm apenas metadados de saúde (nunca documentos, conversas, perguntas ou nomes de ficheiros).
+          </p>
+          {alertsData?.policy?.rules && (
+            <>
+              <div className="mt-3 grid grid-cols-1 gap-1.5 text-xs">
+                {RULE_LABELS.map(({ key, label }) => (
+                  <label key={key} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      aria-label={label}
+                      checked={Boolean(alertsData.policy.rules[key])}
+                      disabled={busy === `rule-${key}`}
+                      onChange={(e) => void handleToggleAlertRule(key, e.target.checked)}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="mt-3 text-xs">
+                <div className="font-semibold">
+                  Alertas ativos: {alertsData.triggered_count ?? 0}
+                </div>
+                {(alertsData.alerts || []).length === 0 ? (
+                  <div className="text-text-secondary mt-1">Sem alertas de saúde ativos neste momento.</div>
+                ) : (
+                  <ul className="mt-1 space-y-1">
+                    {(alertsData.alerts || []).map((al) => (
+                      <li
+                        key={al.rule}
+                        className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <strong>{al.title}</strong> — {al.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* Local 1-page monthly report */}
+        <section
+          data-testid="support-monthly-report-panel"
+          className="border-border-light bg-surface-secondary rounded-xl border p-4"
+        >
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <FileText className="h-4 w-4" /> Relatório Mensal (1 página — gerado localmente)
+          </h3>
+          <p className="text-text-secondary mt-1 text-xs">
+            Resume uptime, backups, atualizações aplicadas, tamanho da memória corporativa, utilização agregada e incidentes. O envio é decisão exclusiva do cliente.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" disabled={busy === 'rep-md'} onClick={() => void handlePreviewMonthlyMd()}>
+              <FileSearch className="h-3.5 w-3.5" /> Pré-visualizar Markdown
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy === 'rep-pdf'} onClick={() => void handleDownloadMonthly('pdf')}>
+              <Download className="h-3.5 w-3.5" /> Descarregar PDF
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy === 'rep-json'} onClick={() => void handleDownloadMonthly('json')}>
+              <Download className="h-3.5 w-3.5" /> Descarregar JSON
+            </Button>
+          </div>
+          {monthlyMd && (
+            <pre
+              data-testid="support-monthly-report-preview"
+              className="border-border-light bg-surface-primary mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded border p-3 font-mono text-[11px]"
+            >
+              {monthlyMd}
+            </pre>
+          )}
         </section>
       </div>
 

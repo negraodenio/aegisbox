@@ -56,10 +56,18 @@ from .aegisbox.sovereignty import (
     VERIFICATION_VALUES,
     collect_sovereignty_snapshot,
 )
+from .aegisbox.alerts_and_reports import (
+    AlertsConfigManager,
+    build_monthly_report_data,
+    evaluate_health_alerts,
+    render_monthly_report_markdown,
+    render_monthly_report_pdf,
+)
 from .aegisbox.support import (
     SupportSessionError,
     SupportSessionManager,
     build_content_free_diagnostic_bundle,
+    read_host_health_metrics,
 )
 from .aegisbox.update_manifest import TrustedKeyRing, UpdateVerificationError
 from .aegisbox.update_manager import UpdateManager, run_healthchecks
@@ -398,8 +406,14 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             settings.data_dir / "support",
             audit_callback=_support_audit,
         )
+        alerts_manager = AlertsConfigManager(
+            settings.data_dir / "support",
+            audit_callback=_support_audit,
+        )
         application.state.update_manager = update_manager
         application.state.support_manager = support_manager
+        application.state.alerts_manager = alerts_manager
+        application.state.started_at = time.time()
         application.state.read_only_mode = read_only_mode
         if not read_only_mode:
             if getattr(settings, "tenancy_mode", "single-tenant") == "multi-tenant":
@@ -1435,6 +1449,89 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             return {"session": revoked}
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from None
+
+    @application.get("/api/support/alerts")
+    async def support_alerts_get(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem consultar alertas de saúde.")
+        resolve_verified_tenant(request, user)
+        policy = application.state.alerts_manager.get_policy()
+        health = read_host_health_metrics(settings.data_dir)
+        upd_status = application.state.update_manager.get_status()
+        return evaluate_health_alerts(policy=policy, health=health, update_status=upd_status)
+
+    @application.patch("/api/support/alerts/policy")
+    async def support_alerts_policy_patch(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem alterar a política de alertas.")
+        data = await json_body(request)
+        resolve_verified_tenant(request, user, data)
+        try:
+            policy = application.state.alerts_manager.set_policy(
+                user["id"],
+                enabled=data.get("enabled") if "enabled" in data else None,
+                disk_threshold_pct=data.get("disk_threshold_pct") if "disk_threshold_pct" in data else None,
+                cert_warn_days=data.get("cert_warn_days") if "cert_warn_days" in data else None,
+                update_stale_days=data.get("update_stale_days") if "update_stale_days" in data else None,
+                rules=data.get("rules") if "rules" in data else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        health = read_host_health_metrics(settings.data_dir)
+        upd_status = application.state.update_manager.get_status()
+        return evaluate_health_alerts(policy=policy, health=health, update_status=upd_status)
+
+    @application.get("/api/support/monthly-report")
+    async def support_monthly_report(request: Request, format: str = "json", month: str = ""):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem gerar o relatório mensal.")
+        tid = resolve_verified_tenant(request, user)
+        fmt = format.strip().lower()
+        if fmt not in ("json", "markdown", "pdf"):
+            raise HTTPException(400, "Formato inválido. Use 'json', 'markdown' ou 'pdf'.")
+        try:
+            report = build_monthly_report_data(
+                settings=settings,
+                catalog=application.state.catalog,
+                repo=application.state.repo,
+                update_manager=application.state.update_manager,
+                alerts_manager=application.state.alerts_manager,
+                tenant_id=tid,
+                month=month or None,
+                started_at_ts=getattr(application.state, "started_at", None),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if not read_only_mode:
+            application.state.repo.append_audit(
+                source="support",
+                category="monthly_report",
+                action="monthly_report_generated",
+                resource=report["month"],
+                actor_id=user["id"],
+                result="success",
+                correlation_id="rep-" + uuid.uuid4().hex[:12],
+                metadata={"format": fmt, "report_id": report["report_id"]},
+                tenant_id=tid,
+            )
+        if fmt == "markdown":
+            md = render_monthly_report_markdown(report)
+            return Response(
+                content=md.encode("utf-8"),
+                media_type="text/markdown; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="aegisbox-relatorio-{report["month"]}.md"'},
+            )
+        if fmt == "pdf":
+            pdf_bytes = render_monthly_report_pdf(report)
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'attachment; filename="aegisbox-relatorio-{report["month"]}.pdf"'},
+            )
+        return report
 
     @application.get("/api/control-center")
     async def control_center_snapshot(request: Request):
