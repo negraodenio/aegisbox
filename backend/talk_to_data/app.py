@@ -69,8 +69,10 @@ from .aegisbox.support import (
     build_content_free_diagnostic_bundle,
     read_host_health_metrics,
 )
+from .aegisbox.support_tunnel import EphemeralWireGuardManager
 from .aegisbox.update_manifest import TrustedKeyRing, UpdateVerificationError
 from .aegisbox.update_manager import UpdateManager, run_healthchecks
+from .aegisbox.update_pull import pull_channel_update
 from .auth import Auth, COOKIE
 from .catalog import Catalog, public_document
 from .config import Settings
@@ -410,9 +412,14 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             settings.data_dir / "support",
             audit_callback=_support_audit,
         )
+        support_tunnel = EphemeralWireGuardManager(
+            settings.data_dir / "support" / "tunnel",
+            audit_callback=_support_audit,
+        )
         application.state.update_manager = update_manager
         application.state.support_manager = support_manager
         application.state.alerts_manager = alerts_manager
+        application.state.support_tunnel = support_tunnel
         application.state.started_at = time.time()
         application.state.read_only_mode = read_only_mode
         if not read_only_mode:
@@ -1376,6 +1383,24 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
+    @application.post("/api/updates/check-now")
+    async def updates_check_now(request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        raw = await request.body()
+        data = await json_body(request) if raw.strip() else {}
+        server_url = data.get("server_url") if "server_url" in data else None
+        try:
+            return pull_channel_update(
+                application.state.update_manager,
+                server_url=str(server_url) if server_url is not None else None,
+                actor_id=user["id"],
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except UpdateVerificationError as exc:
+            raise HTTPException(400, f"[{exc.code}] {exc.message}") from None
+
     @application.post("/api/updates/pending/{package_id}/approve")
     async def updates_approve_pending(package_id: str, request: Request):
         user = await require_workspace_user(request)
@@ -1481,9 +1506,28 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             raise HTTPException(403, "Apenas administradores podem cortar sessões de suporte.")
         try:
             revoked = application.state.support_manager.revoke_session(session_id, actor_id=user["id"])
-            return {"session": revoked}
+            tunnel_close = application.state.support_tunnel.close_tunnel(
+                session_id,
+                actor_id=user["id"],
+                reason="admin_cut",
+            )
+            return {"session": revoked, "tunnel": tunnel_close}
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from None
+
+    @application.get("/api/support/tunnel")
+    async def support_tunnel_status(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem consultar o túnel de suporte.")
+        return application.state.support_tunnel.get_status()
+
+    @application.post("/api/support/tunnel/close")
+    async def support_tunnel_close(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem fechar o túnel de suporte.")
+        return application.state.support_tunnel.close_tunnel(None, actor_id=user["id"], reason="admin_manual_close")
 
     @application.get("/api/support/alerts")
     async def support_alerts_get(request: Request):

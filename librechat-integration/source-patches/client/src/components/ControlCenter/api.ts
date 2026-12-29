@@ -428,6 +428,21 @@ export async function pinUpdateVersion(packageType: 'stack' | 'models' | 'conten
   );
 }
 
+export async function checkUpdatesNow(serverUrl?: string) {
+  const response = await request.authenticatedFetch('/api/company-data/updates/check-now', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(serverUrl !== undefined ? { server_url: serverUrl } : {}),
+  });
+  return handleResponse<{
+    status: string;
+    detail?: string;
+    version?: string;
+    staged?: import('./types').PendingUpdateRecord;
+  }>(response, 'Falha ao verificar atualizações no servidor HTTPS');
+}
+
 export async function approvePendingUpdate(packageId: string) {
   const response = await request.authenticatedFetch(
     `/api/company-data/updates/pending/${encodeURIComponent(packageId)}/approve`,

@@ -15,6 +15,7 @@ import { Button } from '@librechat/client';
 import {
   acknowledgeUpdateNotice,
   approvePendingUpdate,
+  checkUpdatesNow,
   deferPendingUpdate,
   fetchUpdatesStatus,
   formatTimestamp,
@@ -135,6 +136,27 @@ export default function UpdatesSection() {
       await load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Erro ao adiar atualização.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleCheckNow = async () => {
+    setBusy('check');
+    setErr('');
+    setMsg('');
+    try {
+      const res = await checkUpdatesNow(serverUrl);
+      if (res.status === 'staged' && res.staged) {
+        setMsg(`Nova atualização assinada verificada (${res.staged.package_id} · v${res.staged.version}).`);
+      } else if (res.status === 'up_to_date') {
+        setMsg(`A caixa já está na versão mais recente (v${res.version || ''}).`);
+      } else {
+        setMsg(res.detail || `Estado da verificação: ${res.status}.`);
+      }
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao verificar atualizações.');
     } finally {
       setBusy('');
     }
@@ -415,7 +437,7 @@ export default function UpdatesSection() {
               </select>
             </label>
             <label className="flex flex-col gap-1 sm:col-span-2">
-              <span className="text-text-secondary">Janela preferida (ex.: Domingo 03:00)</span>
+              <span className="text-text-secondary">Janela preferida (ex.: Dia 30 · 02:00-05:00)</span>
               <input
                 type="text"
                 aria-label="Janela de manutenção"
@@ -424,10 +446,24 @@ export default function UpdatesSection() {
                 className="border-border-light bg-surface-primary rounded border px-2.5 py-1.5"
               />
             </label>
+            <label className="flex flex-col gap-1 sm:col-span-2">
+              <span className="text-text-secondary">Servidor HTTPS de atualizações (vazio = offline/USB)</span>
+              <input
+                type="url"
+                aria-label="Servidor HTTPS de atualizações"
+                placeholder="https://updates.aegisbox.pt"
+                value={serverUrl}
+                onChange={(e) => setServerUrl(e.target.value)}
+                className="border-border-light bg-surface-primary rounded border px-2.5 py-1.5"
+              />
+            </label>
           </div>
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" disabled={busy === 'policy'} onClick={() => void handleSavePolicy()}>
               Guardar política
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy === 'check'} onClick={() => void handleCheckNow()}>
+              Verificar atualizações agora
             </Button>
           </div>
         </section>

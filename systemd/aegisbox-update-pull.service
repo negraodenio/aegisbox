@@ -1,0 +1,12 @@
+[Unit]
+Description=AegisBox Europe — Verificação outbound-only de atualizações assinadas (pull HTTPS)
+After=network-online.target docker.service aegisbox.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/aegisbox
+ExecStart=/bin/sh -c '/usr/bin/docker exec aegisbox-talk-data python -c "from talk_to_data.config import Settings; from talk_to_data.aegisbox.update_manager import UpdateManager; from talk_to_data.aegisbox.update_pull import pull_channel_update; s=Settings.from_env(); u=UpdateManager(s.data_dir/\"updates\"); print(pull_channel_update(u))"'
+Nice=10
+TimeoutStartSec=180

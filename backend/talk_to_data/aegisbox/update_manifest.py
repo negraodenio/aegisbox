@@ -342,37 +342,21 @@ def sign_manifest(manifest: dict[str, Any], *, private_key_b64: str, key_id: str
     }
 
 
-def verify_update_bundle(
-    bundle_dir: Path,
+def verify_manifest_envelope(
+    envelope: Any,
     *,
     keyring: TrustedKeyRing,
     box_channel: str = "stable",
     current_versions: dict[str, str] | None = None,
     allow_internal_rollback: bool = False,
-    source: str = "online",
 ) -> dict[str, Any]:
-    """Verify Ed25519 signature, schema, channel, version monotonicity, and every artifact SHA-256.
+    """Verify Ed25519 signature, schema, channel, and version policy on a manifest envelope ONLY.
 
-    Used identically for online pulls and offline USB imports — there is NO unsigned path.
+    Used by the outbound pull updater BEFORE downloading any artifact bytes, and reused by
+    `verify_update_bundle()` for both online and offline USB bundles.
     """
-    if source not in VALID_SOURCES:
-        raise UpdateVerificationError("BUNDLE_ERROR", f"Origem inválida: '{source}'.")
     if box_channel not in VALID_CHANNELS:
         raise UpdateVerificationError("CHANNEL_MISMATCH", f"Canal da caixa inválido: '{box_channel}'.")
-    if not bundle_dir.is_dir():
-        raise UpdateVerificationError("BUNDLE_ERROR", "Diretório do pacote de atualização não encontrado.")
-
-    manifest_path = bundle_dir / MANIFEST_FILENAME
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        raise UpdateVerificationError("BUNDLE_ERROR", f"Ficheiro '{MANIFEST_FILENAME}' ausente ou inválido no pacote.")
-    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
-        raise UpdateVerificationError("BUNDLE_ERROR", f"'{MANIFEST_FILENAME}' excede o limite de {MAX_MANIFEST_BYTES} bytes.")
-
-    try:
-        envelope = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise UpdateVerificationError("INVALID_SCHEMA", f"'{MANIFEST_FILENAME}' não é JSON válido.") from None
-
     if not isinstance(envelope, dict) or envelope.get("algorithm") != "Ed25519":
         raise UpdateVerificationError("INVALID_SIGNATURE", "Envelope deve usar algoritmo 'Ed25519'.")
     key_id = envelope.get("key_id")
@@ -421,6 +405,59 @@ def verify_update_bundle(
                 f"Versão '{manifest['version']}' já instalada para '{pkg_type}'.",
             )
 
+    return {
+        "key_id": key_id,
+        "manifest_sha256": hashlib.sha256(payload_bytes).hexdigest(),
+        "package_id": manifest["package_id"],
+        "package_type": pkg_type,
+        "version": manifest["version"],
+        "channel": manifest["channel"],
+        "reboot_required": manifest["reboot_required"],
+        "security_critical": manifest["security_critical"],
+        "manifest": manifest,
+    }
+
+
+def verify_update_bundle(
+    bundle_dir: Path,
+    *,
+    keyring: TrustedKeyRing,
+    box_channel: str = "stable",
+    current_versions: dict[str, str] | None = None,
+    allow_internal_rollback: bool = False,
+    source: str = "online",
+) -> dict[str, Any]:
+    """Verify Ed25519 signature, schema, channel, version monotonicity, and every artifact SHA-256.
+
+    Used identically for online pulls and offline USB imports — there is NO unsigned path.
+    """
+    if source not in VALID_SOURCES:
+        raise UpdateVerificationError("BUNDLE_ERROR", f"Origem inválida: '{source}'.")
+    if box_channel not in VALID_CHANNELS:
+        raise UpdateVerificationError("CHANNEL_MISMATCH", f"Canal da caixa inválido: '{box_channel}'.")
+    if not bundle_dir.is_dir():
+        raise UpdateVerificationError("BUNDLE_ERROR", "Diretório do pacote de atualização não encontrado.")
+
+    manifest_path = bundle_dir / MANIFEST_FILENAME
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise UpdateVerificationError("BUNDLE_ERROR", f"Ficheiro '{MANIFEST_FILENAME}' ausente ou inválido no pacote.")
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise UpdateVerificationError("BUNDLE_ERROR", f"'{MANIFEST_FILENAME}' excede o limite de {MAX_MANIFEST_BYTES} bytes.")
+
+    try:
+        envelope = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UpdateVerificationError("INVALID_SCHEMA", f"'{MANIFEST_FILENAME}' não é JSON válido.") from None
+
+    meta = verify_manifest_envelope(
+        envelope,
+        keyring=keyring,
+        box_channel=box_channel,
+        current_versions=current_versions,
+        allow_internal_rollback=allow_internal_rollback,
+    )
+    manifest = meta["manifest"]
+
     # 5. Verify EVERY declared artifact path (no traversal/symlink), size, and SHA-256.
     verified_artifacts: list[dict[str, Any]] = []
     for art in manifest["artifacts"]:
@@ -447,15 +484,7 @@ def verify_update_bundle(
     return {
         "verified": True,
         "source": source,
-        "key_id": key_id,
-        "manifest_sha256": hashlib.sha256(payload_bytes).hexdigest(),
-        "package_id": manifest["package_id"],
-        "package_type": pkg_type,
-        "version": manifest["version"],
-        "channel": manifest["channel"],
-        "reboot_required": manifest["reboot_required"],
-        "security_critical": manifest["security_critical"],
+        **meta,
         "allow_internal_rollback": bool(allow_internal_rollback),
-        "manifest": manifest,
         "artifacts": verified_artifacts,
     }
