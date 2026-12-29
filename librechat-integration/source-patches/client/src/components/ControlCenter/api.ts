@@ -351,6 +351,10 @@ export async function updateUpdatesPolicy(payload: {
   channel?: string;
   approval_mode?: string;
   maintenance_window?: string;
+  auto_updates_enabled?: boolean;
+  emergency_window_contract?: boolean;
+  update_server_url?: string;
+  monthly_schedule?: Partial<import('./types').MonthlyUpdateSchedule>;
 }) {
   const response = await request.authenticatedFetch('/api/company-data/updates/policy', {
     method: 'PATCH',
@@ -392,6 +396,35 @@ export async function schedulePendingUpdate(packageId: string, scheduledFor: str
   return handleResponse<{ pending: import('./types').PendingUpdateRecord }>(
     response,
     'Falha ao agendar atualização',
+  );
+}
+
+export async function deferPendingUpdate(packageId: string, deferUntil: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/updates/pending/${encodeURIComponent(packageId)}/defer`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ defer_until: deferUntil }),
+    },
+  );
+  return handleResponse<{ pending: import('./types').PendingUpdateRecord }>(
+    response,
+    'Falha ao adiar atualização',
+  );
+}
+
+export async function pinUpdateVersion(packageType: 'stack' | 'models' | 'content', version: string | null) {
+  const response = await request.authenticatedFetch('/api/company-data/updates/pin', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ package_type: packageType, version }),
+  });
+  return handleResponse<{ pinned_versions: Record<string, string> }>(
+    response,
+    'Falha ao atualizar fixação de versão',
   );
 }
 

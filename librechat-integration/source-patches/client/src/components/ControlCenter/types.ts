@@ -61,7 +61,28 @@ export interface PendingUpdateRecord {
   artifacts_count: number;
   staged_at: string;
   scheduled_for?: string | null;
+  deferred_until?: string | null;
+  retry_count?: number;
   status: string;
+}
+
+export interface MonthlyUpdateSchedule {
+  beta_day: number;
+  stable_day: number;
+  window_start: string;
+  window_end: string;
+  max_retries: number;
+  report_day: number;
+}
+
+export interface NextUpdateWindow {
+  channel: string;
+  target_day_configured: number;
+  date: string;
+  window_start: string;
+  window_end: string;
+  max_retries: number;
+  report_day: number;
 }
 
 export interface UpdateHistoryRecord {
@@ -84,6 +105,13 @@ export interface UpdatesStatusData {
   channel: 'stable' | 'beta' | string;
   approval_mode: 'manual' | 'window' | string;
   maintenance_window: string;
+  auto_updates_enabled?: boolean;
+  emergency_window_contract?: boolean;
+  update_server_url?: string;
+  monthly_schedule?: MonthlyUpdateSchedule;
+  next_window?: NextUpdateWindow;
+  pinned_versions?: Record<string, string>;
+  risk_warnings?: Array<{ type: string; message: string; timestamp: string }>;
   current_versions: {
     stack: string;
     models: string;

@@ -1132,4 +1132,79 @@ describe('ControlCenter v1.0 sections & auth states', () => {
       'Relatório Mensal AegisBox — 2026-12',
     );
   });
+
+  it('allows ADMIN to toggle auto updates off, defer a pending update, and pin a component version', async () => {
+    let autoEnabled = true;
+    let pinned: Record<string, string> = {};
+    const calls: Array<{ url: string; method: string }> = [];
+    const baseUpdates = () => ({
+      channel: 'stable',
+      approval_mode: 'window',
+      maintenance_window: 'Dia 30 · 02:00-05:00',
+      auto_updates_enabled: autoEnabled,
+      monthly_schedule: { beta_day: 25, stable_day: 30, window_start: '02:00', window_end: '05:00', max_retries: 3, report_day: 1 },
+      next_window: { channel: 'stable', target_day_configured: 30, date: '2026-12-30', window_start: '02:00', window_end: '05:00', max_retries: 3, report_day: 1 },
+      pinned_versions: { ...pinned },
+      current_versions: { stack: '2.2.0', models: '2.2.0', content: '2.2.0' },
+      active_key_ids: ['op-1'],
+      snapshots: [],
+      pending: [
+        {
+          package_id: 'content-2.3.0',
+          package_type: 'content',
+          version: '2.3.0',
+          channel: 'stable',
+          changelog_pt: 'Novas cláusulas PT.',
+          security_critical: false,
+          reboot_required: false,
+          min_source_version: '2.2.0',
+          source: 'online',
+          artifacts_count: 1,
+          staged_at: '2026-12-26T01:00:00Z',
+          status: 'pending_window',
+        },
+      ],
+      history: [],
+      admin_notices: [],
+    });
+    const snapshot = sampleSnapshot();
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method || 'GET' });
+      if (url.includes('/updates/policy') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body || '{}'));
+        if (typeof body.auto_updates_enabled === 'boolean') autoEnabled = body.auto_updates_enabled;
+        return { ok: true, json: async () => baseUpdates() };
+      }
+      if (url.includes('/updates/pin') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'));
+        if (body.version) pinned[body.package_type] = body.version;
+        else delete pinned[body.package_type];
+        return { ok: true, json: async () => ({ pinned_versions: { ...pinned } }) };
+      }
+      if (url.includes('/updates/pending/content-2.3.0/defer') && init?.method === 'POST') {
+        return { ok: true, json: async () => ({ pending: baseUpdates().pending[0] }) };
+      }
+      if (url.includes('/updates/status')) {
+        return { ok: true, json: async () => baseUpdates() };
+      }
+      return { ok: true, json: async () => snapshot };
+    });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Atualizações/i }));
+    expect(await screen.findByTestId('updates-monthly-calendar')).toHaveTextContent('2026-12-30');
+
+    const autoToggle = screen.getByLabelText('Atualizações automáticas') as HTMLInputElement;
+    fireEvent.click(autoToggle);
+    await waitFor(() => expect(autoToggle.checked).toBe(false));
+    expect(screen.getByText(/risco de segurança até reativar/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Adiar' }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/defer') && c.method === 'POST')).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fixar (models)' }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/updates/pin') && c.method === 'POST')).toBe(true));
+    expect(await screen.findByText('Pin v2.2.0')).toBeInTheDocument();
+  });
 });

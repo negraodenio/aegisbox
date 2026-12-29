@@ -15,9 +15,11 @@ import { Button } from '@librechat/client';
 import {
   acknowledgeUpdateNotice,
   approvePendingUpdate,
+  deferPendingUpdate,
   fetchUpdatesStatus,
   formatTimestamp,
   importUsbUpdatePackage,
+  pinUpdateVersion,
   rollbackUpdateSnapshot,
   schedulePendingUpdate,
   updateUpdatesPolicy,
@@ -46,8 +48,12 @@ export default function UpdatesSection() {
   const [err, setErr] = useState('');
   const [channel, setChannel] = useState('stable');
   const [approvalMode, setApprovalMode] = useState('manual');
-  const [windowText, setWindowText] = useState('Domingo 03:00');
+  const [windowText, setWindowText] = useState('Dia 30 · 02:00-05:00');
+  const [autoEnabled, setAutoEnabled] = useState(true);
+  const [emergencyContract, setEmergencyContract] = useState(false);
+  const [serverUrl, setServerUrl] = useState('');
   const [scheduleInputs, setScheduleInputs] = useState<Record<string, string>>({});
+  const [pinInputs, setPinInputs] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -57,7 +63,10 @@ export default function UpdatesSection() {
       setStatus(res);
       setChannel(res.channel || 'stable');
       setApprovalMode(res.approval_mode || 'manual');
-      setWindowText(res.maintenance_window || 'Domingo 03:00');
+      setWindowText(res.maintenance_window || 'Dia 30 · 02:00-05:00');
+      setAutoEnabled(res.auto_updates_enabled !== false);
+      setEmergencyContract(Boolean(res.emergency_window_contract));
+      setServerUrl(res.update_server_url || '');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Erro ao consultar atualizações.');
     } finally {
@@ -78,11 +87,73 @@ export default function UpdatesSection() {
         channel,
         approval_mode: approvalMode,
         maintenance_window: windowText,
+        auto_updates_enabled: autoEnabled,
+        emergency_window_contract: emergencyContract,
+        update_server_url: serverUrl,
       });
       setStatus(next);
-      setMsg('Política de atualizações guardada com sucesso.');
+      setMsg(
+        autoEnabled
+          ? 'Política de atualizações guardada com sucesso.'
+          : 'Política guardada: atualizações automáticas desligadas (risco de segurança registado na auditoria).',
+      );
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Erro ao guardar política.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleToggleAutoUpdates = async (nextEnabled: boolean) => {
+    setBusy('auto');
+    setErr('');
+    setMsg('');
+    try {
+      const next = await updateUpdatesPolicy({ auto_updates_enabled: nextEnabled });
+      setAutoEnabled(nextEnabled);
+      setStatus(next);
+      setMsg(
+        nextEnabled
+          ? 'Atualizações automáticas reativadas conforme o calendário mensal.'
+          : 'Atualizações automáticas desligadas — o administrador assume o risco de segurança (registado na auditoria).',
+      );
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao alterar atualizações automáticas.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleDefer = async (pkgId: string) => {
+    const nextDate = new Date(Date.now() + 7 * 86400 * 1000).toISOString();
+    setBusy(`def-${pkgId}`);
+    setErr('');
+    setMsg('');
+    try {
+      await deferPendingUpdate(pkgId, nextDate);
+      setMsg(`Atualização '${pkgId}' adiada por 7 dias.`);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao adiar atualização.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handlePin = async (ptype: 'stack' | 'models' | 'content', version: string | null) => {
+    setBusy(`pin-${ptype}`);
+    setErr('');
+    setMsg('');
+    try {
+      await pinUpdateVersion(ptype, version);
+      setMsg(
+        version
+          ? `Componente '${ptype}' fixado na versão v${version} (risco assumido pelo admin).`
+          : `Fixação de versão removida de '${ptype}'.`,
+      );
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao atualizar pin de versão.');
     } finally {
       setBusy('');
     }
@@ -224,21 +295,93 @@ export default function UpdatesSection() {
         </div>
       ))}
 
-      {/* Current Installed Versions */}
+      {/* Current Installed Versions + Pin Control */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="border-border-light bg-surface-secondary rounded-xl border p-4">
-          <div className="text-text-secondary text-xs">Sistema / Stack</div>
-          <div className="mt-1 text-xl font-semibold">v{status?.current_versions?.stack || '2.2.0'}</div>
-        </div>
-        <div className="border-border-light bg-surface-secondary rounded-xl border p-4">
-          <div className="text-text-secondary text-xs">Modelos IA Locais</div>
-          <div className="mt-1 text-xl font-semibold">v{status?.current_versions?.models || '2.2.0'}</div>
-        </div>
-        <div className="border-border-light bg-surface-secondary rounded-xl border p-4">
-          <div className="text-text-secondary text-xs">Conteúdo (Cláusulas &amp; Templates)</div>
-          <div className="mt-1 text-xl font-semibold">v{status?.current_versions?.content || '2.2.0'}</div>
-        </div>
+        {(['stack', 'models', 'content'] as const).map((ptype) => {
+          const curVer = status?.current_versions?.[ptype] || '2.2.0';
+          const pinned = status?.pinned_versions?.[ptype] || '';
+          const label = ptype === 'stack' ? 'Sistema / Stack' : ptype === 'models' ? 'Modelos IA Locais' : 'Conteúdo (Cláusulas & Templates)';
+          return (
+            <div key={ptype} className="border-border-light bg-surface-secondary rounded-xl border p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-text-secondary text-xs">{label}</div>
+                {pinned && (
+                  <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                    Pin v{pinned}
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 text-xl font-semibold">v{curVer}</div>
+              <div className="mt-2 flex items-center gap-1.5">
+                {pinned ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy === `pin-${ptype}`}
+                    onClick={() => void handlePin(ptype, null)}
+                  >
+                    Remover pin ({ptype})
+                  </Button>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      aria-label={`Versão para fixar ${ptype}`}
+                      placeholder={curVer}
+                      value={pinInputs[ptype] || ''}
+                      onChange={(e) => setPinInputs((prev) => ({ ...prev, [ptype]: e.target.value }))}
+                      className="border-border-light bg-surface-primary w-24 rounded border px-2 py-1 text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy === `pin-${ptype}`}
+                      onClick={() => void handlePin(ptype, (pinInputs[ptype] || curVer).trim())}
+                    >
+                      Fixar ({ptype})
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
+
+      {/* Monthly Calendar Banner */}
+      <section
+        data-testid="updates-monthly-calendar"
+        className="border-border-light bg-surface-secondary rounded-xl border p-4 text-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="font-semibold">Calendário Mensal de Atualizações</div>
+            <div className="text-text-secondary mt-0.5">
+              Dia {status?.monthly_schedule?.beta_day ?? 25}: entrada em <strong>beta</strong> · Dia {status?.monthly_schedule?.stable_day ?? 30} (em Fev: último dia): promoção a <strong>stable</strong> · Janela {status?.monthly_schedule?.window_start ?? '02:00'}–{status?.monthly_schedule?.window_end ?? '05:00'} · Máx. {status?.monthly_schedule?.max_retries ?? 3} tentativas · Dia {status?.monthly_schedule?.report_day ?? 1}: relatório mensal local.
+            </div>
+            {status?.next_window && (
+              <div className="mt-1 font-mono text-[11px]">
+                Próxima janela ({status.next_window.channel}): {status.next_window.date} ({status.next_window.window_start}–{status.next_window.window_end})
+              </div>
+            )}
+          </div>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              aria-label="Atualizações automáticas"
+              checked={autoEnabled}
+              disabled={busy === 'auto'}
+              onChange={(e) => void handleToggleAutoUpdates(e.target.checked)}
+            />
+            <span>{autoEnabled ? 'Automáticas ativas' : 'Automáticas desligadas (risco assumido)'}</span>
+          </label>
+        </div>
+        {!autoEnabled && (
+          <div className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-amber-800 dark:text-amber-200">
+            Aviso: atualizações automáticas desligadas. O administrador assume o risco de segurança até reativar ou instalar manualmente.
+          </div>
+        )}
+      </section>
 
       {/* Policy + USB Import */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -366,6 +509,14 @@ export default function UpdatesSection() {
                     onClick={() => void handleSchedule(p.package_id)}
                   >
                     Agendar
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy === `def-${p.package_id}`}
+                    onClick={() => void handleDefer(p.package_id)}
+                  >
+                    Adiar
                   </Button>
                   <Button
                     size="sm"

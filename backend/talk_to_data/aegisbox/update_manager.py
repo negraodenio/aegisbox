@@ -11,13 +11,16 @@ Guarantees:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import calendar
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import threading
 from typing import Any, Callable
+from urllib.parse import urlparse
 import uuid
 
 from .update_manifest import (
@@ -29,6 +32,42 @@ from .update_manifest import (
 
 DEFAULT_VERSIONS = {"stack": "2.2.0", "models": "2.2.0", "content": "2.2.0"}
 REQUIRED_HEALTHCHECKS = ("api_ok", "login_ok", "rag_smoke_ok", "backups_intact")
+DEFAULT_MONTHLY_SCHEDULE: dict[str, Any] = {
+    "beta_day": 25,
+    "stable_day": 30,
+    "window_start": "02:00",
+    "window_end": "05:00",
+    "max_retries": 3,
+    "report_day": 1,
+}
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_PINNABLE_TYPES = ("stack", "models", "content")
+
+
+def compute_monthly_window_date(year: int, month: int, target_day: int) -> date:
+    """Clamp target day to month length (handles February 28/29 for target_day=30)."""
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(max(1, int(target_day)), last_day))
+
+
+def _parse_iso_dt(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _validate_https_server_url(raw: str) -> str:
+    clean = str(raw or "").strip()
+    if not clean:
+        return ""
+    parsed = urlparse(clean)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("O servidor de atualizações deve usar HTTPS sem credenciais no URL.")
+    return clean.rstrip("/")
 
 
 def _utcnow() -> str:
@@ -132,7 +171,13 @@ class UpdateManager:
                 "schema_version": "1.0",
                 "channel": "stable",
                 "approval_mode": "manual",
-                "maintenance_window": "Sun 03:00",
+                "maintenance_window": "Dia 30 · 02:00-05:00",
+                "auto_updates_enabled": True,
+                "emergency_window_contract": False,
+                "update_server_url": "",
+                "monthly_schedule": dict(DEFAULT_MONTHLY_SCHEDULE),
+                "pinned_versions": {},
+                "risk_warnings": [],
                 "current_versions": dict(initial_versions or DEFAULT_VERSIONS),
                 "pending": [],
                 "history": [],
@@ -142,7 +187,18 @@ class UpdateManager:
             })
 
     def _load_state(self) -> dict[str, Any]:
-        return json.loads(self.state_path.read_text(encoding="utf-8"))
+        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        # Backward-compatible fill for pre-9.7 state.json files
+        state.setdefault("auto_updates_enabled", True)
+        state.setdefault("emergency_window_contract", False)
+        state.setdefault("update_server_url", "")
+        state.setdefault("pinned_versions", {})
+        state.setdefault("risk_warnings", [])
+        sched = dict(DEFAULT_MONTHLY_SCHEDULE)
+        if isinstance(state.get("monthly_schedule"), dict):
+            sched.update(state["monthly_schedule"])
+        state["monthly_schedule"] = sched
+        return state
 
     def _save_state(self, state: dict[str, Any]) -> None:
         _atomic_write_json(self.state_path, state)
@@ -155,6 +211,35 @@ class UpdateManager:
         except Exception:
             pass
 
+    def compute_next_window(
+        self,
+        now_dt: datetime | None = None,
+        *,
+        channel: str | None = None,
+    ) -> dict[str, Any]:
+        """Compute the next monthly maintenance window (day 25 beta / day 30 or Feb end stable)."""
+        with self._lock:
+            state = self._load_state()
+            eff_channel = (channel or state["channel"] or "stable").strip().lower()
+            sched = state["monthly_schedule"]
+            target_day = int(sched["beta_day"] if eff_channel == "beta" else sched["stable_day"])
+            now = now_dt or datetime.now(timezone.utc)
+            win_date = compute_monthly_window_date(now.year, now.month, target_day)
+            end_hour, end_min = map(int, str(sched["window_end"]).split(":"))
+            win_end_dt = datetime(win_date.year, win_date.month, win_date.day, end_hour, end_min, tzinfo=timezone.utc)
+            if now > win_end_dt:
+                ny, nm = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+                win_date = compute_monthly_window_date(ny, nm, target_day)
+            return {
+                "channel": eff_channel,
+                "target_day_configured": target_day,
+                "date": win_date.isoformat(),
+                "window_start": sched["window_start"],
+                "window_end": sched["window_end"],
+                "max_retries": int(sched["max_retries"]),
+                "report_day": int(sched["report_day"]),
+            }
+
     def get_status(self) -> dict[str, Any]:
         with self._lock:
             state = self._load_state()
@@ -164,6 +249,7 @@ class UpdateManager:
             )
             return {
                 **state,
+                "next_window": self.compute_next_window(),
                 "active_key_ids": self.keyring.active_key_ids(),
                 "snapshots": snapshots[:20],
             }
@@ -174,6 +260,10 @@ class UpdateManager:
         channel: str | None = None,
         approval_mode: str | None = None,
         maintenance_window: str | None = None,
+        auto_updates_enabled: bool | None = None,
+        emergency_window_contract: bool | None = None,
+        update_server_url: str | None = None,
+        monthly_schedule: dict[str, Any] | None = None,
         actor_id: str = "system",
     ) -> dict[str, Any]:
         with self._lock:
@@ -193,13 +283,240 @@ class UpdateManager:
                 if not mw or len(mw) > 64:
                     raise ValueError("Janela de manutenção inválida.")
                 state["maintenance_window"] = mw
+            if emergency_window_contract is not None:
+                if not isinstance(emergency_window_contract, bool):
+                    raise ValueError("emergency_window_contract deve ser booleano.")
+                state["emergency_window_contract"] = emergency_window_contract
+            if update_server_url is not None:
+                state["update_server_url"] = _validate_https_server_url(update_server_url)
+            if monthly_schedule is not None:
+                if not isinstance(monthly_schedule, dict):
+                    raise ValueError("monthly_schedule deve ser um objeto.")
+                sched = dict(state["monthly_schedule"])
+                if "beta_day" in monthly_schedule:
+                    bd = monthly_schedule["beta_day"]
+                    if isinstance(bd, bool) or not isinstance(bd, int) or not 1 <= bd <= 28:
+                        raise ValueError("beta_day deve estar entre 1 e 28.")
+                    sched["beta_day"] = bd
+                if "stable_day" in monthly_schedule:
+                    sd = monthly_schedule["stable_day"]
+                    if isinstance(sd, bool) or not isinstance(sd, int) or not 1 <= sd <= 31:
+                        raise ValueError("stable_day deve estar entre 1 e 31.")
+                    sched["stable_day"] = sd
+                if "max_retries" in monthly_schedule:
+                    mr = monthly_schedule["max_retries"]
+                    if isinstance(mr, bool) or not isinstance(mr, int) or not 1 <= mr <= 5:
+                        raise ValueError("max_retries deve estar entre 1 e 5.")
+                    sched["max_retries"] = mr
+                for key in ("window_start", "window_end"):
+                    if key in monthly_schedule:
+                        val = str(monthly_schedule[key] or "").strip()
+                        if not _HHMM_RE.match(val):
+                            raise ValueError(f"{key} deve estar no formato HH:MM.")
+                        sched[key] = val
+                state["monthly_schedule"] = sched
+            if auto_updates_enabled is not None:
+                if not isinstance(auto_updates_enabled, bool):
+                    raise ValueError("auto_updates_enabled deve ser booleano.")
+                was_enabled = bool(state.get("auto_updates_enabled", True))
+                state["auto_updates_enabled"] = auto_updates_enabled
+                if was_enabled and not auto_updates_enabled:
+                    msg = (
+                        "O administrador desligou atualizações automáticas e assume o risco de segurança "
+                        "enquanto permanecer sem aplicar correções."
+                    )
+                    state.setdefault("risk_warnings", []).insert(0, {
+                        "type": "auto_updates_disabled",
+                        "actor_id": actor_id,
+                        "message": msg,
+                        "timestamp": _utcnow(),
+                    })
+                    state["risk_warnings"] = state["risk_warnings"][:30]
+                    self._add_notice(
+                        state,
+                        severity="warning",
+                        title="Atualizações automáticas desligadas (risco assumido)",
+                        message=msg,
+                    )
+                    self._audit("update_auto_disabled_risk_accepted", actor_id, {"reason": "admin_disabled_auto_updates"})
             self._save_state(state)
             self._audit("update_policy_updated", actor_id, {
                 "channel": state["channel"],
                 "approval_mode": state["approval_mode"],
                 "maintenance_window": state["maintenance_window"],
+                "auto_updates_enabled": state["auto_updates_enabled"],
+                "emergency_window_contract": state["emergency_window_contract"],
             })
             return state
+
+    def defer_pending(self, package_id: str, *, defer_until: str, actor_id: str = "system") -> dict[str, Any]:
+        clean_until = str(defer_until or "").strip()
+        if not clean_until or len(clean_until) > 64:
+            raise ValueError("Indique uma data válida para adiamento.")
+        with self._lock:
+            state = self._load_state()
+            target = next((p for p in state["pending"] if p["package_id"] == package_id), None)
+            if not target:
+                raise KeyError("Atualização pendente não encontrada.")
+            target["deferred_until"] = clean_until
+            target["status"] = "deferred"
+            target["deferred_by"] = actor_id
+            target["deferred_at"] = _utcnow()
+            self._save_state(state)
+            self._audit("update_deferred", actor_id, {"package_id": package_id, "deferred_until": clean_until})
+            return target
+
+    def pin_version(
+        self,
+        package_type: str,
+        version: str | None,
+        *,
+        actor_id: str = "system",
+    ) -> dict[str, Any]:
+        ptype = str(package_type or "").strip().lower()
+        if ptype not in _PINNABLE_TYPES:
+            raise ValueError(f"Tipo inválido para fixar versão: '{package_type}'.")
+        with self._lock:
+            state = self._load_state()
+            pins = dict(state.get("pinned_versions") or {})
+            clean_ver = str(version or "").strip()
+            if clean_ver:
+                if len(clean_ver) > 32:
+                    raise ValueError("Versão inválida para fixação.")
+                pins[ptype] = clean_ver
+                msg = (
+                    f"Componente '{ptype}' fixado na versão {clean_ver}. Atualizações futuras deste componente "
+                    "ficam bloqueadas até remover o pin (risco de segurança assumido pelo administrador)."
+                )
+                state.setdefault("risk_warnings", []).insert(0, {
+                    "type": "version_pinned",
+                    "package_type": ptype,
+                    "version": clean_ver,
+                    "actor_id": actor_id,
+                    "message": msg,
+                    "timestamp": _utcnow(),
+                })
+                state["risk_warnings"] = state["risk_warnings"][:30]
+                self._audit("update_version_pinned", actor_id, {"package_type": ptype, "version": clean_ver})
+            else:
+                pins.pop(ptype, None)
+                self._audit("update_version_unpinned", actor_id, {"package_type": ptype})
+            state["pinned_versions"] = pins
+            self._save_state(state)
+            return {"pinned_versions": dict(pins)}
+
+    def run_scheduled_window(
+        self,
+        *,
+        now_dt: datetime | None = None,
+        box_in_use: bool = False,
+        window_failed: bool = False,
+        actor_id: str = "scheduler",
+    ) -> dict[str, Any]:
+        """Evaluate pending updates against the monthly calendar, pins, defers, and 3-retry limit."""
+        now = now_dt or datetime.now(timezone.utc)
+        with self._lock:
+            state = self._load_state()
+            if not state.get("auto_updates_enabled", True):
+                return {"action": "skipped", "reason": "auto_updates_disabled", "results": []}
+
+            sched = state["monthly_schedule"]
+            max_retries = int(sched.get("max_retries", 3))
+            eff_channel = state["channel"]
+            target_day = int(sched["beta_day"] if eff_channel == "beta" else sched["stable_day"])
+            win_date = compute_monthly_window_date(now.year, now.month, target_day)
+            in_monthly_window_day = now.date() == win_date
+            pins = state.get("pinned_versions") or {}
+            emergency_contract = bool(state.get("emergency_window_contract", False))
+
+            candidates = list(state.get("pending") or [])
+            results: list[dict[str, Any]] = []
+            state_dirty = False
+
+            for item in candidates:
+                pkg_id = item["package_id"]
+                ptype = item.get("package_type")
+                cur = next((p for p in state["pending"] if p["package_id"] == pkg_id), None)
+                if cur is None:
+                    continue
+
+                if ptype in pins:
+                    results.append({"package_id": pkg_id, "action": "skipped_pinned", "pinned_version": pins[ptype]})
+                    continue
+
+                if cur.get("status") == "pending_manual_approval":
+                    results.append({"package_id": pkg_id, "action": "awaiting_manual_approval"})
+                    continue
+
+                deferred_dt = _parse_iso_dt(cur.get("deferred_until"))
+                if deferred_dt is not None and now < deferred_dt:
+                    results.append({"package_id": pkg_id, "action": "skipped_deferred", "deferred_until": cur["deferred_until"]})
+                    continue
+
+                is_retry_due = cur.get("status") == "deferred_retry" and (deferred_dt is None or now >= deferred_dt)
+                is_sec_crit = bool(cur.get("security_critical", False))
+
+                if is_sec_crit and not in_monthly_window_day and not emergency_contract and not is_retry_due:
+                    if not cur.get("critical_notice_sent"):
+                        self._add_notice(
+                            state,
+                            severity="warning",
+                            title=f"Atualização de segurança crítica disponível ({cur.get('version')})",
+                            message=(
+                                f"O pacote '{pkg_id}' é crítico de segurança e aguarda aprovação manual "
+                                "ou a próxima janela mensal configurada."
+                            ),
+                        )
+                        cur["critical_notice_sent"] = True
+                        state_dirty = True
+                    results.append({"package_id": pkg_id, "action": "awaiting_approval_or_window", "security_critical": True})
+                    continue
+
+                eligible = in_monthly_window_day or is_retry_due or (is_sec_crit and emergency_contract)
+                if not eligible:
+                    results.append({"package_id": pkg_id, "action": "outside_monthly_window", "next_window_date": win_date.isoformat()})
+                    continue
+
+                if box_in_use or window_failed:
+                    retries = int(cur.get("retry_count") or 0) + 1
+                    cur["retry_count"] = retries
+                    reason = "box_in_use" if box_in_use else "window_failed"
+                    state_dirty = True
+                    if retries >= max_retries:
+                        cur["status"] = "pending_manual_approval"
+                        cur["deferred_until"] = None
+                        self._add_notice(
+                            state,
+                            severity="warning",
+                            title=f"Atualização pendente para aprovação manual ({cur.get('version')})",
+                            message=(
+                                f"A atualização '{pkg_id}' foi adiada {retries} vez(es) ({reason}). "
+                                "Fica pendente para aprovação manual do administrador."
+                            ),
+                        )
+                        self._audit("update_retries_exhausted", actor_id, {"package_id": pkg_id, "retries": retries, "reason": reason})
+                        results.append({"package_id": pkg_id, "action": "pending_manual_approval", "retry_count": retries})
+                    else:
+                        next_try = (now + timedelta(days=1)).isoformat()
+                        cur["status"] = "deferred_retry"
+                        cur["deferred_until"] = next_try
+                        self._audit("update_window_retry_deferred", actor_id, {"package_id": pkg_id, "retries": retries, "next_try": next_try, "reason": reason})
+                        results.append({"package_id": pkg_id, "action": "deferred_retry", "retry_count": retries, "deferred_until": next_try})
+                    continue
+
+                # Eligible and box ready -> apply using transactional path
+                bundle_dir = Path(cur["bundle_dir"])
+                src = str(cur.get("source") or "online")
+                if state_dirty:
+                    self._save_state(state)
+                    state_dirty = False
+                apply_res = self.apply_bundle(bundle_dir, source=src, actor_id=actor_id)
+                results.append({"package_id": pkg_id, "action": apply_res["status"], "version": apply_res.get("current_version")})
+                state = self._load_state()
+
+            if state_dirty:
+                self._save_state(state)
+            return {"action": "evaluated", "in_monthly_window_day": in_monthly_window_day, "results": results}
 
     def acknowledge_notice(self, notice_id: str, *, actor_id: str = "system") -> dict[str, Any]:
         with self._lock:

@@ -504,3 +504,81 @@ def render_monthly_report_pdf(report: dict[str, Any]) -> bytes:
         md,
         subtitle=f"Caixa {report.get('appliance_fingerprint', '')} · Canal {report.get('channel', 'stable')} · Sem conteúdo do cliente",
     )
+
+
+def _previous_month_str(now: datetime) -> str:
+    if now.month == 1:
+        return f"{now.year - 1:04d}-12"
+    return f"{now.year:04d}-{now.month - 1:02d}"
+
+
+def ensure_scheduled_monthly_report(
+    *,
+    settings: Any,
+    catalog: Any,
+    repo: Any,
+    update_manager: Any,
+    alerts_manager: AlertsConfigManager,
+    tenant_id: str,
+    output_dir: Path,
+    now_dt: datetime | None = None,
+    started_at_ts: float | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Generate the previous month's content-free report (JSON/MD/PDF) locally on day 1."""
+    now = now_dt or datetime.now(timezone.utc)
+    if not force and now.day != 1:
+        return {"generated": False, "reason": "not_report_day", "day": now.day}
+
+    prev_month = _previous_month_str(now)
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    json_path = out / f"aegisbox-relatorio-{prev_month}.json"
+    md_path = out / f"aegisbox-relatorio-{prev_month}.md"
+    pdf_path = out / f"aegisbox-relatorio-{prev_month}.pdf"
+
+    if json_path.is_file() and not force:
+        return {
+            "generated": False,
+            "already_exists": True,
+            "month": prev_month,
+            "files": {"json": str(json_path), "markdown": str(md_path), "pdf": str(pdf_path)},
+        }
+
+    report = build_monthly_report_data(
+        settings=settings,
+        catalog=catalog,
+        repo=repo,
+        update_manager=update_manager,
+        alerts_manager=alerts_manager,
+        tenant_id=tenant_id,
+        month=prev_month,
+        started_at_ts=started_at_ts,
+        now_dt=now,
+    )
+    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    md_path.write_text(render_monthly_report_markdown(report), encoding="utf-8")
+    pdf_path.write_bytes(render_monthly_report_pdf(report))
+
+    if repo is not None and hasattr(repo, "append_audit"):
+        try:
+            repo.append_audit(
+                source="support",
+                category="monthly_report",
+                action="monthly_report_auto_generated",
+                resource=prev_month,
+                actor_id="scheduler",
+                result="success",
+                correlation_id="repauto-" + uuid.uuid4().hex[:12],
+                metadata={"report_id": report["report_id"], "month": prev_month},
+                tenant_id=tenant_id,
+            )
+        except Exception:
+            pass
+
+    return {
+        "generated": True,
+        "month": prev_month,
+        "report_id": report["report_id"],
+        "files": {"json": str(json_path), "markdown": str(md_path), "pdf": str(pdf_path)},
+    }

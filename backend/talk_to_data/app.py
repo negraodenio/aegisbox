@@ -1295,6 +1295,10 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                 channel=data.get("channel"),
                 approval_mode=data.get("approval_mode"),
                 maintenance_window=data.get("maintenance_window"),
+                auto_updates_enabled=data.get("auto_updates_enabled") if "auto_updates_enabled" in data else None,
+                emergency_window_contract=data.get("emergency_window_contract") if "emergency_window_contract" in data else None,
+                update_server_url=data.get("update_server_url") if "update_server_url" in data else None,
+                monthly_schedule=data.get("monthly_schedule") if "monthly_schedule" in data else None,
                 actor_id=user["id"],
             )
         except ValueError as exc:
@@ -1340,6 +1344,37 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             return {"pending": application.state.update_manager.schedule_pending(package_id, sched, actor_id=user["id"])}
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from None
+
+    @application.post("/api/updates/pending/{package_id}/defer")
+    async def updates_defer_pending(package_id: str, request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        data = await json_body(request)
+        defer_until = str(data.get("defer_until") or "").strip()
+        if not defer_until:
+            raise HTTPException(400, "Indique a data para adiamento.")
+        try:
+            return {"pending": application.state.update_manager.defer_pending(package_id, defer_until=defer_until, actor_id=user["id"])}
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @application.post("/api/updates/pin")
+    async def updates_pin_version(request: Request):
+        user = await require_workspace_user(request)
+        _require_updates_admin(user)
+        data = await json_body(request)
+        package_type = str(data.get("package_type") or "").strip()
+        version = data.get("version")
+        try:
+            return application.state.update_manager.pin_version(
+                package_type,
+                str(version) if version is not None else None,
+                actor_id=user["id"],
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
 
     @application.post("/api/updates/pending/{package_id}/approve")
     async def updates_approve_pending(package_id: str, request: Request):
