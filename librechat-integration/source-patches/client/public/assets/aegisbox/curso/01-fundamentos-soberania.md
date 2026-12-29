@@ -11,7 +11,7 @@ Não existem chamadas a APIs externas nem treino de modelos terceiros com segred
 | Camada | Tecnologia | Benefício Direto |
 |---|---|---|
 | **Interface & Chat** | LibreChat adaptado (PT-PT) | Experiência imediata para qualquer equipa, sem curva de aprendizagem |
-| **Motor de IA Local** | Ollama (`amalia-9b` + `ministral-3:3b`) | Modelos europeus sob licença Apache 2.0, selecionáveis por conversa |
+| **Motor de IA Local** | Ollama (`amalia-9b` PT-PT · Apache 2.0) | Modelo soberano português único da edição PT (`Q5_K_M` em 32 GB) |
 | **Memória & Pesquisa** | PostgreSQL + `pgvector` + FTS | Pesquisa híbrida (vetorial + lexical) e isolamento multi-tenant RLS |
 | **Grafo & Ingestão** | Adaptive Ingestion + GraphRAG | Chunking jurídico/contratual inteligente com rastreabilidade ao parágrafo |
 
@@ -29,15 +29,16 @@ A barra lateral esquerda está organizada para reduzir cliques entre trabalhar n
 
 ---
 
-## Escolher o Modelo Certo em Cada Tarefa
+## Tiers do Modelo Único na Edição Portugal (`AMALIA-9B`)
 
-| Modelo | Perfil | Quando Usar |
+| Perfil | Quantização | Uso Recomendado |
 |---|---|---|
-| `amalia-9b` | Português Europeu (PT-PT) por omissão | Redação jurídica, pareceres, contratos, análise minuciosa de conformidade PT/UE |
-| `ministral-3:3b` | Rápido em CPU (~2x mais ágil) | Resumos rápidos, triagem de anexos longos, brainstorm e comparação inicial |
-| `bge-m3:567m` | Embeddings multilingues | Indexação semântica na appliance Linux (em staging leve pode correr `all-minilm:22m`) |
+| `entry-16gb` | `amalia-9b` (`Q4_K_M`) | Hardware limitado (16 GB RAM) |
+| **`mid-32gb` (padrão)** | **`amalia-9b` (`Q5_K_M`)** | **Standard 32 GB DDR5 dual-channel + offload iGPU Vulkan/ROCm** |
+| `enterprise-64gb` (Pro) | `amalia-9b` (`Q8_0`) | Máxima fidelidade em 64 GB+ RAM |
+| `bge-m3:567m` | Embeddings multilingues | Indexação semântica local para RAG |
 
-> **Dica de hardware:** Sem GPU dedicada, **32 GB de RAM DDR5 Dual-Channel** garantem execução confortável de `amalia-9b`, `ministral-3:3b` e embeddings em RAM sem paginação em disco.
+> **Dica de hardware:** Capacidade não é velocidade — priorize **memória dual-channel** e ative o overlay **`compose.igpu.yaml`** (Vulkan/ROCm), confirmando com `ollama ps` que não corre `100% CPU`.
 
 ---
 

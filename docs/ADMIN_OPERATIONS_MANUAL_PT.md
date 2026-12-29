@@ -1,76 +1,108 @@
-# AegisBox Europe — Manual de Operações e Administração (PT-PT)
+# AegisBox Europe (Edição PT) — Manual de Operações e Administração (PT-PT)
 
-Versão: **v2.1.4 (Pilot-Ready)** · Plataforma alvo: **Debian 12 ("Bookworm") Minimal x86_64**
+Plataforma alvo: **Debian 12/13 Minimal x86_64** *(sem LUKS — arranque automático após corte elétrico + backups cifrados AES-256)* · Edição padrão: **`AEGISBOX_EDITION=pt` (AMALIA-only)**
 
 ---
 
 ## 1. Instalação, Rede e Certificado CA Interna (Caddy HTTPS)
 
-1. Execute `sudo ./scripts/install-aegisbox-linux.sh` para instalar/validar Docker Engine, `systemd` (`aegisbox.service`, `aegisbox-watchdog.timer`, `aegisbox-backup.timer`) e permissões.
-2. Em `.env`, defina `AEGISBOX_SITE_ADDRESS` (ex.: `aegisbox.escritorio.pt` ou `:443`), `DOMAIN_CLIENT` e `DOMAIN_SERVER`.
-3. Para eliminar avisos TLS nos browsers dos postos internos, exporte e instale a CA raiz local:
+1. No **Debian 13 ("Trixie") Minimal**, instale `iptables` (necessário para a chain `DOCKER-USER` do firewall offline):
+   ```bash
+   sudo apt-get install -y iptables
+   ```
+2. Execute `sudo ./scripts/install-aegisbox-linux.sh` para validar Docker Engine, pré-carregar `debian:bookworm-slim` (backups offline), instalar os units `systemd` (`aegisbox.service`, `aegisbox-firewall.service`, `aegisbox-watchdog.timer`, `aegisbox-backup.timer`) e configurar permissões.
+3. Em `.env`, defina `AEGISBOX_SITE_ADDRESS` (ex.: `aegisbox.escritorio.pt` ou `:443`), `DOMAIN_CLIENT` e `DOMAIN_SERVER`.
+4. Para eliminar avisos TLS nos browsers dos postos internos, exporte e instale a CA raiz local:
    ```bash
    docker compose -p aegisbox -f compose.linux.yaml cp caddy:/data/caddy/pki/authorities/local/root.crt ./aegisbox-lan-ca.crt
    ```
+5. O `Caddyfile` não impõe CSP que bloqueie imagens `blob:` geradas pelo renderizador Mermaid local (`mermaid@11.17.2`) para gráficos de barras.
 
 ---
 
-## 2. Autenticação, Registo Fechado e 2FA (TOTP)
+## 2. Autenticação, MFA/TOTP Obrigatório, Convites e Grupos
 
 - **Bootstrap obrigatório:** crie o 1.º utilizador logo após `first-boot-setup.sh` e feche imediatamente o registo com `./scripts/close-registration.sh`.
 - **Reabertura auditada:** se precisar criar outra conta por registo direto, use `./scripts/reopen-registration.sh --confirm --reason "Motivo"` e feche de seguida com `./scripts/close-registration.sh`.
-- **2FA / TOTP nativo:** o LibreChat v0.8.9 inclui suporte nativo a autenticação de dois fatores (`/api/auth/2fa/*` — ativável por cada utilizador em **Definições → Segurança**). Recomenda-se ativação obrigatória em contas `ADMIN` de escritórios e PMEs reguladas.
-- **SSO / OIDC:** mantenha desativado em modo 100% offline; caso o cliente utilize um IdP interno (ex.: Keycloak/Authentik na LAN), configure exclusivamente após validação de segurança e política de rede.
+- **MFA/TOTP obrigatório para ADMIN:** os perfis e o `compose.linux.yaml` definem `AEGISBOX_ENFORCE_ADMIN_MFA=true`. A política `admin_mfa_required` não pode ser desligada via API (`PATCH /api/auth/mfa/policy` devolve HTTP 400). A exigência para utilizadores comuns (`users_mfa_required`) é configurável no Centro de Controlo.
+- **Convites e recuperação autónoma:** o administrador gera convites em **Utilizadores & Acessos → Contas & Convites** (sem expor palavras-passe). Os utilizadores dispõem de códigos de recuperação e fluxo autónomo de reposição.
+- **Grupos/departamentos e ACL:** crie departamentos em **Utilizadores & Acessos → Grupos & ACL**. A permissão de acesso é aplicada **antes** do retrieval no RAG e na biblioteca documental.
+- **Relatório de utilização agregado:** a aba **Utilização Agregada** apresenta apenas totais por grupo e período — nunca conteúdo, nomes de ficheiros nem perguntas individuais.
 
 ---
 
-## 3. Backups Cifrados (AES-256) e Rotação Automática
+## 3. Cofre Pessoal, Depósito na Memória Corporativa e Offboarding
+
+- **Cofre pessoal:** documentos no âmbito `personal` pertencem exclusivamente ao titular; outros utilizadores e **inclusivamente contas `ADMIN`** são bloqueados (com evento `vault_access_denied` registado na auditoria sem revelar nome ou conteúdo).
+- **Depósito na memória corporativa:** ação explícita do titular através de **Depositar na memória**, com pré-visualização, scanner local de dados pessoais (NIF, NISS, IBAN, CC/BI/Passaporte, contactos, datas de nascimento, moradas PT), escolha do grupo de destino e confirmação explícita.
+- **Offboarding guiado** (**Utilizadores & Acessos**):
+  1. **Suspender conta** e revogar sessões imediatamente.
+  2. **Exportar cofre em ZIP** (documentos + conversas em formatos abertos).
+  3. **Apagar cofre** nos dois índices (`pgvector` + ingestão adaptativa/grafo) e registar `vault_erasure_tombstones`.
+  4. **Emitir certificado PDF de apagamento** (hash, data e responsável). A memória corporativa depositada permanece intacta com autoria histórica.
+- **Limitação documentada (backups):** os tombstones evitam o regresso de dados apagados ao restaurar backups dentro da janela de retenção; contudo, até à introdução de encriptação por chave individual de utilizador na V2, o ficheiro cifrado de backup ainda contém os bytes históricos enquanto não expirar da rotação.
+
+---
+
+## 4. Modelos Locais (AMALIA-only), iGPU e Proveniência
+
+- A edição PT instala exclusivamente **`AMALIA-9B`** (`Q5_K_M` default em 32 GB, `Q4_K_M` em 16 GB, `Q8_0` em 64 GB) e **`bge-m3:567m`** (embeddings). `EuroLLM-1.7B` é opcional apenas atrás de flag explícita.
+- Em modo produção, defina `AMALIA_GGUF_SHA256=<digest>` antes de executar o instalador (falha se ausente):
+  ```bash
+  AMALIA_GGUF_SHA256=<digest> ./scripts/install-eu-models.sh --profile=mid-32gb --production
+  ```
+- O script arquiva a licença Apache 2.0, o hash verificado e `.models-provenance.json`.
+- **Aceleração iGPU (Vulkan/ROCm):** use `compose.igpu.yaml` e confirme com `docker exec aegisbox-ollama ollama ps` que o modelo não está `100% CPU`.
+
+---
+
+## 5. Medição e Benchmarks Reais (RAG e AMALIA-9B)
+
+- **Avaliação dourada RAG (50–100 perguntas reais):**
+  ```bash
+  python3 benchmarks/rag_golden_eval/run_golden_eval.py --mode fixtures
+  python3 benchmarks/rag_golden_eval/run_golden_eval.py --mode live --dataset benchmarks/rag_golden_eval/real_dataset_100q.json --api-url http://127.0.0.1:8000 --service-key "$TTD_SERVICE_KEY" --top-k 6
+  ```
+- **Benchmark de hardware AMALIA-9B (100 perguntas, Q4 vs Q5, iGPU vs CPU):**
+  ```bash
+  python3 benchmarks/aegisbox_llm_001/run_amalia_hardware_benchmark.py --ollama-url http://127.0.0.1:11434 --q4-model amalia-9b:q4_k_m --q5-model amalia-9b:q5_k_m --num-ctx 4096
+  ```
+- **Não** aumente `RAG_TOP_K` nem `OLLAMA_NUM_CTX` nos perfis `mid-32gb.env` / `enterprise-64gb.env` antes de registar latência `p95` e RAM máxima reais (`APPROVED_FOR_INCREASE`).
+
+---
+
+## 6. Backups Cifrados (AES-256) e Política Offline
 
 Crie um ficheiro de chave protegido fora do repositório (ex.: `/etc/aegisbox/backup.key`, `chmod 0400`) e execute:
 ```bash
 export AEGISBOX_BACKUP_PASSPHRASE_FILE=/etc/aegisbox/backup.key
 ./scripts/backup-aegisbox.sh /var/backups/aegisbox --encrypt --keep=7
 ```
-- Os 7 snapshots mais recentes são mantidos automaticamente (ajustável via `BACKUP_KEEP_COUNT`).
-- **Restauro testado:**
+Restauro:
 ```bash
 export AEGISBOX_BACKUP_PASSPHRASE_FILE=/etc/aegisbox/backup.key
 ./scripts/restore-aegisbox.sh /var/backups/aegisbox/<STAMP>.tar.gz.enc --confirm
 ```
-- Recomenda-se cifragem de disco completa (`LUKS`) no anfitrião Debian 12 e cópia periódica dos ficheiros `.tar.gz.enc` para NAS/armazenamento externo do cliente.
-
----
-
-## 4. Política Offline & Firewall de Egress
-
-A rede de dados (`aegisbox_data`: PostgreSQL, MongoDB, Ollama, `rag_api`, `scanner_worker`) já corre com `internal: true`.
-Após concluir o download das imagens e modelos, bloqueie também o egress externo da rede `aegisbox_edge`:
+Firewall de egress offline pós-provisionamento (persistido automaticamente após reboot via `aegisbox-firewall.service`; requer `iptables` e pré-pull de `debian:bookworm-slim`):
 ```bash
 sudo ./scripts/configure-offline-firewall.sh --apply
 ./scripts/verify-offline-mode.sh
 ```
-Para reverter temporariamente durante uma janela de manutenção/atualização:
+Para reverter temporariamente durante uma janela de manutenção:
 ```bash
 sudo ./scripts/configure-offline-firewall.sh --undo
 ```
 
 ---
 
-## 5. Proveniência dos Modelos e Atualizações
-
-- `scripts/install-eu-models.sh` grava `.models-provenance.json` com o repositório exato do Hugging Face, quantização e digest local.
-- Para fixar a integridade do GGUF do AMALIA-9B, defina `AMALIA_GGUF_SHA256=<digest>` antes de executar o script.
-- Antes de qualquer atualização (`./scripts/update-aegisbox.sh`), valide um backup cifrado recente.
-
----
-
-## 6. Diagnóstico Rápido (Troubleshooting)
+## 7. Diagnóstico Rápido (Troubleshooting)
 
 | Sintoma | Comando / Ação |
 |---|---|
 | Contentor não saudável | `docker compose -p aegisbox -f compose.linux.yaml ps` e `logs --tail=80 <svc>` |
 | Erro TLS no browser | Instalar `aegisbox-lan-ca.crt` no repositório de certificados do SO |
 | Upload acima do limite | Verificar `TTD_MAX_FILE_MB` no perfil `.env` (padrão 10/25/50 MB) |
-| Respostas lentas em CPU | Confirmar perfil `mid_32gb` (RAM livre sem swap) ou selecionar `ministral-3:3b` para triagem rápida |
+| Modelo a correr `100% CPU` | Confirmar `compose.igpu.yaml` e `docker exec aegisbox-ollama ollama ps` |
+| Respostas bloqueadas por grounding | Comportamento esperado quando o modelo refere valor monetário ou diploma legal ausente nos trechos recuperados |
 | Queda de energia | Confirmar BIOS `Restore on AC Power Loss -> Power On` + estado de `systemctl status aegisbox.service` |
 | Checklist final de piloto | `./scripts/pilot-readiness-verify.sh` |

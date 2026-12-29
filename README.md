@@ -1,70 +1,69 @@
-# AegisBox Europe v2.1.4 — Sovereign AI Appliance (Debian 12 Minimal)
+# AegisBox Europe (edição PT) — Sovereign AI Appliance (Debian 12/13 Minimal)
 
 Plataforma de **IA privada nos documentos da empresa**, em **português europeu (PT-PT)**, **sem faturas por token**, com **citações rastreáveis**, **auditoria encadeada por hash** e **execução 100% local após provisionamento**.
 
-> **Nota honesta de posicionamento:** A AegisBox é ideal para PMEs reguladas, escritórios de advogados e equipas com dados sensíveis que exigem soberania, custo previsível e conformidade PT/UE. **Não** substitui modelos frontier em raciocínio geral aberto nem o ecossistema colaborativo do Microsoft 365.
+> **Filosofia do núcleo:** determinístico primeiro, modelo depois, humano decide. Citações sempre. Recusa honesta em vez de invenção. Disclaimer jurídico visível. Zero egress e zero tokens pagos após provisionamento.
 
 ---
 
-## 1. Matriz de Capacidades Reais (v2.1.4)
+## 1. Matriz de Capacidades Reais (Fases 1–8)
 
-| Capacidade | Estado | Notas |
+| Capacidade | Estado | Notas (apenas claims provados) |
 |---|---|---|
-| Chat local (LibreChat + Ollama) | Implementado | Endpoints restritos a `custom` (`talk_data` + `ollama`), sem APIs pagas |
-| Talk to Data (RAG híbrido + citações) | Implementado | Streaming real token-a-token (`TTD_TRUE_STREAMING=true`), histórico limitado e sanitizado (últimos 2 turnos), `verify_answer_grounding()` |
-| Estúdio Documental (6 templates PT/UE) | Implementado | Excertos relevantes da biblioteca (até 20 págs. / 4 docs), rascunho determinístico + refinamento opcional Ollama |
-| Guardar rascunho editado | **Corrigido (v2.1.4)** | Envia `edited_content` verbatim sem regenerar no servidor |
-| Editar documentos existentes & versões | **Novo (v2.1.4)** | `GET/PUT /api/documents/{id}/content`, histórico `v1/v2/v3`, restauro por versão e badge `vN` na biblioteca |
-| Exportar `.DOCX`, `.MD` e `.PDF` | **Expandido (v2.1.4)** | `.docx` via `python-docx` e `.pdf` 1.4 pesquisável (PT-PT WinAnsi) sem dependências extras |
-| Comparar versões & Redline Word | **Expandido (v2.1.4)** | Diff cláusula-a-cláusula na UI + `.docx` com **Alterações Registadas reais (`w:del` / `w:ins`)** |
-| Preencher minutas Word do cliente | **Novo (v2.1.4)** | Deteta `{{campo}}` em `.docx` (parágrafos, tabelas, cabeçalhos/rodapés) e preenche preservando estilos |
-| Validação PT/UE & Parecer Redline | Implementado | Regras determinísticas, score `0–100`, exportação `.DOCX`, `.PDF`, `.MD` e **Redline Word (`w:del`/`w:ins`)** |
-| Multi-tenant PostgreSQL RLS + Auditoria | Implementado | `ENABLE` + `FORCE ROW LEVEL SECURITY`, papéis runtime `NOSUPERUSER`/`NOBYPASSRLS` |
-| Backups cifrados AES-256 + rotação | **Novo (v2.1.4)** | `backup-aegisbox.sh --encrypt --keep=7` e `restore-aegisbox.sh` com suporte `.tar.gz.enc` |
-| Firewall offline pós-provisionamento | **Novo (v2.1.4)** | `configure-offline-firewall.sh --apply` + `verify-offline-mode.sh` |
-| Curso interno (8 módulos PT-PT) | Implementado | Markdown leve acessível em `/curso` e via **Perfil → Ajuda** |
-| OCR para PDF digitalizado | Ainda não incluído | PDFs sem texto extraível são recusados com mensagem explícita |
-| Validação em mini-PC físico Debian 12 | Pendente de campo | Use `scripts/pilot-readiness-verify.sh` após instalação física |
+| **Edição PT AMALIA-only** *(Fase 1)* | Testado (automatizado) | `AMALIA-9B` `Q5_K_M` default em 32 GB (`Q4_K_M` 16 GB, `Q8_0` 64 GB), `bge-m3:567m` embeddings; `EuroLLM-1.7B` apenas atrás de flag. `AEGISBOX_EDITION=pt|fr|es|de|pl` isola modelos (Mistral reservado à futura edição `fr`). `install-eu-models.sh --production` exige `AMALIA_GGUF_SHA256` e arquiva licença Apache 2.0 + `.models-provenance.json`. |
+| **Refinamento IA validado na criação de docs** *(Fase 2)* | Testado (automatizado) | Refinamento por secção (`num_ctx=16384` em 32/64 GB, `8192` em 16 GB) validado via `validate_refined_draft()` usando regras `doc_intel`. Se falhar cláusula obrigatória, prazo, foro, valor ou citar lei revogada, mantém o rascunho determinístico e devolve a saída IA apenas como proposta com diff e motivo. |
+| **Templates sem decisões escondidas** *(Fase 3)* | Testado (automatizado) | Vigência, pré-aviso, limite de responsabilidade, foro e valores emitem `[PREENCHER: ...]` quando omitidos e bloqueiam exportação `final` (HTTP 400). Excertos de referência passam a anexo separável fora do texto de assinatura. Cláusulas de framework versionadas (`v2.1.0`, `2026-12-29`). |
+| **Fechar o ciclo analisar → corrigir** *(Fase 4)* | Testado (automatizado) | `POST /api/documents/{id}/apply-corrections` aplica apenas achados com decisão humana `ACCEPTED`, cria nova versão `vN+1` (preservando `vN`), audita quem aceitou/aplicou/quando e gera redline OOXML real (`<w:ins>`/`<w:del>`/`<w:trackRevisions/>`). |
+| **Grupos/departamentos, MFA ADMIN, convites e utilização agregada** *(Fase 5)* | Testado (automatizado) | ACL por grupo aplicada antes do retrieval no RAG e na biblioteca. MFA/TOTP (RFC 6238) **obrigatório** para `ADMIN` (`AEGISBOX_ENFORCE_ADMIN_MFA=true`, não desligável via API). Convites e recuperação autónoma por códigos. Relatório de utilização apenas agregado (nunca conteúdo nem perguntas individuais). |
+| **Cofre pessoal + memória da empresa (MVP)** *(Fase 6)* | Testado (automatizado) | Cofre pessoal inacessível a outros utilizadores **e ao ADMIN** (tentativas auditadas). Depósito na memória corporativa com pré-visualização, scanner local de dados pessoais (NIF/NISS/IBAN/CC/etc.), escolha de grupo e confirmação explícita. Ecrã de transparência + offboarding guiado (suspender/revogar → exportar ZIP → apagar ambos os índices + tombstones → certificado PDF). |
+| **RAG: bloqueio de grounding grave + avaliação** *(Fase 7)* | Testado (fixtures / mock) | Valores monetários ou diplomas legais ausentes nos trechos são **bloqueados** em `ask()` e `ask_stream()`; avisos leves (citação `[N]` inválida, troca NIS2/DORA, código técnico) mantêm-se como aviso. Harness dourado para 50–100 perguntas (`benchmarks/rag_golden_eval/`) e harness `AMALIA-9B` 100q (`benchmarks/aegisbox_llm_001/run_amalia_hardware_benchmark.py`). |
+| **Gráficos de barras Mermaid (`xychart-beta`)** *(Fase 8)* | Testado (`mermaid@11.17.2` + React/Jest) | Apenas barras, apenas a partir de tabela recuperada única e inequívoca, fonte citada, alternativa acessível em tabela; o modelo nunca gera números nem código. Comprovado com o motor real `mermaid@11.17.2` + DOMPurify e pipeline React `MarkdownBlocks`/`Mermaid` (não verificado em Chrome ao vivo neste ambiente). |
+| **Grafo de conhecimento (visualização + ACL)** | Testado (automatizado) | Pré-filtragem ACL fail-closed por grupo/âmbito (cofre pessoal bloqueado mesmo para `ADMIN`) em `control_center.py` e em todos os endpoints `/api/knowledge/*`, mais filtros visuais por **Grupo/Departamento** e **Documento** em `KnowledgeGraphSection.tsx`. |
+| **OCR para PDF digitalizado** | Não incluído | PDFs sem texto extraível são recusados com mensagem explícita. |
 
 ---
 
-## 2. Perfis de Hardware (`profiles/`)
+## 2. Por provar em hardware físico
 
-- [`profiles/entry-16gb.env`](profiles/entry-16gb.env) — **16 GB RAM**: `RAG_CONTEXT_CHARS=2400`, `RAG_TOP_K=4`, `OLLAMA_NUM_CTX=4096`, `OLLAMA_NUM_PREDICT=512`, `TTD_MAX_FILE_MB=10`, `TTD_MAX_DOCUMENTS=200`.
-- [`profiles/mid-32gb.env`](profiles/mid-32gb.env) — **32 GB RAM (recomendado)**: `RAG_CONTEXT_CHARS=5500`, `RAG_TOP_K=6`, `OLLAMA_NUM_CTX=4096`, `OLLAMA_NUM_PREDICT=1024`, `TTD_MAX_FILE_MB=25`, `TTD_MAX_DOCUMENTS=500`.
-- [`profiles/enterprise-64gb.env`](profiles/enterprise-64gb.env) — **64 GB+ RAM**: `RAG_CONTEXT_CHARS=9000`, `RAG_TOP_K=8`, `OLLAMA_NUM_CTX=8192`, `OLLAMA_NUM_PREDICT=1536`, `TTD_MAX_FILE_MB=50`, `TTD_MAX_DOCUMENTS=2000`.
+Estes itens **ainda não foram executados** em hardware físico e **não** devem ser comunicados como validados em produção:
+
+- Instalação completa em mini-PC físico **Debian 12/13 Minimal (32 GB dual-channel / 64 GB Pro, sem LUKS)** — Debian 13 ("Trixie") recomendado em hardware recente pela stack Mesa/Vulkan mais atual.
+- Benchmark completo de 100 perguntas `AMALIA-9B` (**`NOT_RUN_ON_HARDWARE`**): comparação real `Q4_K_M` vs `Q5_K_M`, `tok/s`, latência `p50`/`p95`, RAM máxima e offload iGPU (`ollama ps` ≠ `100% CPU`). Os valores `RAG_TOP_K` e `OLLAMA_NUM_CTX` dos perfis permanecem conservadores até haver medição real.
+- Execução de `run_golden_eval.py --mode live` com as **50–100 perguntas reais** do cliente.
+- Teste real de **corte elétrico / perda de rede** e arranque automático via `systemd`.
+- **Restore cifrado AES-256** completo em disco real (incluindo verificação da janela de backups do Cofre até à chave por utilizador na V2).
+- Verificação visual em **Chrome ao vivo** dos gráficos `xychart-beta` (nesta máquina o remote debugging do Chrome não estava ativo).
 
 ---
 
-## 3. Instalação Rápida em Debian 12 Minimal
+## 3. Perfis de Hardware (`profiles/`)
 
-1. Copie a pasta do pacote para o servidor Debian 12 e execute:
-   - `sudo ./scripts/install-aegisbox-linux.sh` *(configura Docker, `systemd`, watchdog e backups)*
-   - `./scripts/first-boot-setup.sh` *(gera `.env` com `ENDPOINTS=custom` e `ALLOW_REGISTRATION=true` temporário)*
-2. Crie imediatamente a conta `ADMIN` inicial no navegador e feche o registo público:
+- [`profiles/entry-16gb.env`](profiles/entry-16gb.env) — **16 GB RAM**: `AMALIA_QUANT=Q4_K_M`, `RAG_CONTEXT_CHARS=2400`, `RAG_TOP_K=4`, `OLLAMA_NUM_CTX=4096`.
+- [`profiles/mid-32gb.env`](profiles/mid-32gb.env) — **32 GB RAM (standard)**: `AMALIA_QUANT=Q5_K_M`, `RAG_CONTEXT_CHARS=5500`, `RAG_TOP_K=6`, `OLLAMA_NUM_CTX=4096`.
+- [`profiles/enterprise-64gb.env`](profiles/enterprise-64gb.env) — **64 GB+ RAM (tier Pro)**: `AMALIA_QUANT=Q8_0`, `RAG_CONTEXT_CHARS=9000`, `RAG_TOP_K=8`, `OLLAMA_NUM_CTX=8192`.
+
+---
+
+## 4. Instalação Rápida em Debian 12/13 Minimal (sem LUKS, com Firewall Offline)
+
+1. *(Debian 13 Minimal)* Instale `iptables` antes de ativar o firewall offline:
+   - `sudo apt-get install -y iptables`
+2. Copie a pasta do pacote para o servidor Debian 12/13 e execute:
+   - `sudo ./scripts/install-aegisbox-linux.sh` *(configura Docker, `systemd`, watchdog, backups e pré-carrega `debian:bookworm-slim` para backups offline)*
+   - `./scripts/first-boot-setup.sh` *(gera `.env` com `ENDPOINTS=custom`, `AEGISBOX_EDITION=pt`, `AEGISBOX_ENFORCE_ADMIN_MFA=true` e `ALLOW_REGISTRATION=true` temporário)*
+3. Crie imediatamente a conta `ADMIN` inicial no navegador, ative o 2FA/TOTP e feche o registo público:
    - `./scripts/close-registration.sh`
-3. Instale os modelos locais (e registe proveniência em `.models-provenance.json`):
-   - `./scripts/install-eu-models.sh --profile=mid-32gb`
-4. *(Recomendado em clientes offline)* Bloqueie egress externo da rede `aegisbox_edge`:
+4. Instale os modelos locais (em produção, defina `AMALIA_GGUF_SHA256` antes):
+   - `AMALIA_GGUF_SHA256=<digest> ./scripts/install-eu-models.sh --profile=mid-32gb --production`
+5. *(Opcional — iGPU Vulkan/ROCm)* Ative `compose.igpu.yaml` e confirme com `docker exec aegisbox-ollama ollama ps` que o modelo não ficou `100% CPU`.
+6. *(Recomendado em clientes offline)* Bloqueie egress externo da rede `aegisbox_edge` com persistência automática via `aegisbox-firewall.service`:
    - `sudo ./scripts/configure-offline-firewall.sh --apply`
    - `./scripts/verify-offline-mode.sh`
-5. *(Opcional)* Confirme todos os requisitos de piloto físico:
-   - `./scripts/pilot-readiness-verify.sh`
-
-Consulte o manual completo de operações em [`docs/ADMIN_OPERATIONS_MANUAL_PT.md`](docs/ADMIN_OPERATIONS_MANUAL_PT.md).
-
----
-
-## 4. Reprodução do Frontend (`librechat-integration/dist`)
-
-O frontend pré-compilado está incluído em `librechat-integration/dist/` para permitir instalação em Linux sem Node/npm. Para recompilar a partir das fontes oficiais:
-1. Clone `https://github.com/LibreChat-AI/LibreChat.git` na tag `v0.8.9`.
-2. Aplique `librechat-integration/librechat-native.patch` e copie `librechat-integration/source-patches/client/` sobre `client/`.
-3. Execute `npm run build` em `client/` e sincronize `client/dist/` para `librechat-integration/dist/`.
+7. Consulte o manual completo de operações em [`docs/ADMIN_OPERATIONS_MANUAL_PT.md`](docs/ADMIN_OPERATIONS_MANUAL_PT.md).
 
 ---
 
 ## 5. Licenciamento
 
-- Código próprio: ver [`LICENSE`](LICENSE) (Proprietário / Licença de Piloto Comercial).
-- Componentes de terceiros (LibreChat MIT, MongoDB SSPL v1, modelos Apache 2.0): ver [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) e [`librechat-integration/LICENSE-LibreChat.txt`](librechat-integration/LICENSE-LibreChat.txt).
+- Código próprio: ver [`LICENSE`](LICENSE).
+- Componentes de terceiros (LibreChat MIT, PostgreSQL License, Ollama MIT, Caddy Apache 2.0, MongoDB SSPL v1, `mermaid@11.17.2` MIT, modelos Apache 2.0): ver [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

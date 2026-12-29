@@ -152,8 +152,8 @@ function AuthLayout({
               },
               {
                 icon: ShieldCheck,
-                title: 'Infraestrutura Soberana Europeia',
-                desc: 'Execução local via Ollama (Ministral / Mistral) protegida por Caddy TLS 1.3.',
+                title: 'Infraestrutura Soberana Portugal & UE',
+                desc: 'Execução local via Ollama (AMALIA-9B PT-PT + bge-m3) protegida por Caddy TLS 1.3.',
               },
             ].map((item) => {
               const Icon = item.icon;

@@ -228,6 +228,29 @@ export async function runGraphRagSearch(query: string, strategy = 'AUTO', domain
   }>(response, 'Falha na pesquisa GraphRAG');
 }
 
+export async function fetchKnowledgeGraph(filters?: { documentId?: string; groupId?: string }) {
+  const params = new URLSearchParams();
+  if (filters?.groupId) {
+    params.set('group_id', filters.groupId);
+  }
+  if (filters?.documentId) {
+    params.set('document_id', filters.documentId);
+  }
+  const qs = params.toString();
+  const url = qs
+    ? `/api/company-data/knowledge/statistics?${qs}`
+    : '/api/company-data/knowledge/statistics';
+  const response = await request.authenticatedFetch(url, {
+    method: 'GET',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library' },
+  });
+  return handleResponse<import('./types').KnowledgeGraphData>(
+    response,
+    'Falha ao carregar grafo de conhecimento',
+  );
+}
+
 export async function runImpactAnalysis(entityId?: string, query?: string, depth = 3) {
   const response = await request.authenticatedFetch('/api/company-data/knowledge/impact/analyze', {
     method: 'POST',
@@ -402,6 +425,272 @@ export async function deleteManagedUser(userId: string) {
     response,
     'Falha ao remover utilizador',
   );
+}
+
+export async function fetchUserInvites(signal?: AbortSignal) {
+  const response = await request.authenticatedFetch('/api/company-data/users/invites', {
+    method: 'GET',
+    cache: 'no-store',
+    signal,
+  });
+  return handleResponse<{ invites: import('./types').UserInviteRecord[] }>(
+    response,
+    'Falha ao carregar convites',
+  );
+}
+
+export async function createUserInvite(payload: {
+  name: string;
+  email: string;
+  role: 'USER' | 'ADMIN';
+  expires_in_hours?: number;
+}) {
+  const response = await request.authenticatedFetch('/api/company-data/users/invites', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<{
+    invite: import('./types').UserInviteRecord;
+    invite_token: string;
+    invite_path: string;
+  }>(response, 'Falha ao criar convite');
+}
+
+export async function revokeUserInvite(inviteId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/users/invites/${encodeURIComponent(inviteId)}`,
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library' },
+    },
+  );
+  return handleResponse<{ ok: boolean; id: string }>(response, 'Falha ao revogar convite');
+}
+
+export async function regenerateMyRecoveryCodes() {
+  const response = await request.authenticatedFetch(
+    '/api/company-data/users/recovery-codes/regenerate',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library' },
+    },
+  );
+  return handleResponse<{ ok: boolean; recovery_codes: string[] }>(
+    response,
+    'Falha ao gerar códigos de recuperação',
+  );
+}
+
+export async function fetchAccessGroups(signal?: AbortSignal) {
+  const response = await request.authenticatedFetch('/api/company-data/groups', {
+    method: 'GET',
+    cache: 'no-store',
+    signal,
+  });
+  return handleResponse<{ groups: import('./types').AccessGroupRecord[] }>(
+    response,
+    'Falha ao carregar grupos',
+  );
+}
+
+export async function createAccessGroup(payload: { name: string; description?: string }) {
+  const response = await request.authenticatedFetch('/api/company-data/groups', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<{ group: import('./types').AccessGroupRecord }>(
+    response,
+    'Falha ao criar grupo',
+  );
+}
+
+export async function deleteAccessGroup(groupId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/groups/${encodeURIComponent(groupId)}`,
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library' },
+    },
+  );
+  return handleResponse<{ ok: boolean; id: string }>(response, 'Falha ao remover grupo');
+}
+
+export async function addGroupMember(groupId: string, userId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/groups/${encodeURIComponent(groupId)}/members`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId }),
+    },
+  );
+  return handleResponse<{ group: import('./types').AccessGroupRecord }>(
+    response,
+    'Falha ao adicionar membro ao grupo',
+  );
+}
+
+export async function removeGroupMember(groupId: string, userId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`,
+    {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library' },
+    },
+  );
+  return handleResponse<{ ok: boolean }>(response, 'Falha ao remover membro do grupo');
+}
+
+export async function fetchMfaStatus(signal?: AbortSignal) {
+  const response = await request.authenticatedFetch('/api/company-data/auth/mfa/status', {
+    method: 'GET',
+    cache: 'no-store',
+    signal,
+  });
+  return handleResponse<import('./types').MfaStatusResponse>(
+    response,
+    'Falha ao consultar estado MFA',
+  );
+}
+
+export async function enrollMfaTotp() {
+  const response = await request.authenticatedFetch('/api/company-data/auth/mfa/enroll', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library' },
+  });
+  return handleResponse<{ secret: string; otpauth_uri: string; issuer: string; account: string }>(
+    response,
+    'Falha ao iniciar configuração TOTP',
+  );
+}
+
+export async function verifyMfaTotp(code: string) {
+  const response = await request.authenticatedFetch('/api/company-data/auth/mfa/verify', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  return handleResponse<{
+    ok: boolean;
+    mfa: import('./types').MfaStatusResponse;
+    recovery_codes: string[];
+  }>(response, 'Código TOTP inválido');
+}
+
+export async function updateMfaPolicy(usersMfaRequired: boolean) {
+  const response = await request.authenticatedFetch('/api/company-data/auth/mfa/policy', {
+    method: 'PATCH',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ admin_mfa_required: true, users_mfa_required: usersMfaRequired }),
+  });
+  return handleResponse<import('./types').MfaPolicyState>(
+    response,
+    'Falha ao atualizar política MFA',
+  );
+}
+
+export async function fetchAggregatedUsageReport(days = 30, signal?: AbortSignal) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/control-center/usage-report?days=${encodeURIComponent(String(days))}`,
+    {
+      method: 'GET',
+      cache: 'no-store',
+      signal,
+    },
+  );
+  return handleResponse<import('./types').UsageReportResponse>(
+    response,
+    'Falha ao carregar relatório agregado de utilização',
+  );
+}
+
+export async function suspendManagedUser(userId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/users/${encodeURIComponent(userId)}/suspend`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library' },
+    },
+  );
+  return handleResponse<{ ok: boolean; suspended: boolean; sessions_revoked: number }>(
+    response,
+    'Falha ao suspender conta e revogar sessões',
+  );
+}
+
+export async function exportUserConversations(userId: string, purge = false) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/users/${encodeURIComponent(userId)}/conversations-export`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ purge }),
+    },
+  );
+  return handleResponse<{
+    ok: boolean;
+    conversations: Array<Record<string, unknown>>;
+    conversations_count: number;
+    messages_count: number;
+    purged: boolean;
+  }>(response, 'Falha ao exportar conversas do utilizador');
+}
+
+export async function exportOffboardingZip(userId: string, conversations: Array<Record<string, unknown>> = []) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/offboarding/${encodeURIComponent(userId)}/export-zip`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversations }),
+    },
+  );
+  if (!response.ok) throw new ControlCenterApiError(response.status, 'Falha ao exportar cofre em ZIP.');
+  return response.blob();
+}
+
+export async function eraseOffboardingVault(userId: string, deletedConversationsCount: number) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/offboarding/${encodeURIComponent(userId)}/erase`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmed: true, deleted_conversations_count: deletedConversationsCount }),
+    },
+  );
+  return handleResponse<{
+    certificate_id: string;
+    deleted_documents_count: number;
+    deleted_conversations_count: number;
+    corporate_preserved_count: number;
+    certificate_pdf_url: string;
+    backup_window_note: string;
+  }>(response, 'Falha ao eliminar cofre pessoal');
+}
+
+export async function downloadOffboardingCertificatePdf(certificateId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/offboarding/certificates/${encodeURIComponent(certificateId)}/pdf`,
+    { method: 'GET', cache: 'no-store' },
+  );
+  if (!response.ok) throw new ControlCenterApiError(response.status, 'Falha ao descarregar certificado PDF.');
+  return response.blob();
 }
 
 export function formatBytes(value?: number | null): string {

@@ -1,0 +1,175 @@
+{
+  "schema_version": "1.0",
+  "dataset_id": "aegisbox-rag-fixtures-12q",
+  "description": "Conjunto de fixtures sintéticas PT/UE para testar de ponta a ponta o harness de avaliação dourada RAG (NÃO substitui o conjunto real de 50-100 perguntas nem hardware físico).",
+  "corpus": [
+    {
+      "id": "doc_ctr_v1",
+      "name": "Contrato_TechLusa_v1_Risco.txt",
+      "scope": "personal",
+      "content": "Cláusula 1.ª: O tratamento de dados rege-se pela Lei n.º 67/98, de 26 de outubro. Cláusula 3.ª: Valor anual de 35.000 EUR. Cláusula 5.ª: Responsabilidade ilimitada por danos indiretos."
+    },
+    {
+      "id": "doc_ctr_v2",
+      "name": "Contrato_TechLusa_v2_Corrigido.txt",
+      "scope": "personal",
+      "content": "Cláusula 1.ª: O tratamento cumpre o RGPD e a Lei n.º 58/2019, de 8 de agosto. Cláusula 2.ª: Notificação de incidentes em 24 horas ao cliente e 72 horas à CNPD. Cláusula 3.ª: Remuneração anual de 38.500 EUR, pagamento a 30 dias. Cláusula 4.ª: Pré-aviso de 60 dias. Cláusula 6.ª: Foro competente da Comarca de Lisboa."
+    },
+    {
+      "id": "doc_dpa",
+      "name": "Adenda_DPA_RGPD_2026.md",
+      "scope": "corporate",
+      "content": "Nos termos do artigo 28.º do RGPD, o subcontratante aplica encriptação AES-256 em repouso e TLS 1.3 em trânsito. A subcontratação depende de autorização prévia escrita com pré-aviso de 30 dias."
+    },
+    {
+      "id": "doc_nis2",
+      "name": "Politica_Seguranca_NIS2_DORA.txt",
+      "scope": "corporate",
+      "content": "A organização alinha-se com a Diretiva (UE) 2022/2555 (NIS2) e com o Regulamento (UE) 2022/2554 (DORA). A notificação inicial de incidentes significativos ocorre em 24 horas."
+    },
+    {
+      "id": "doc_lab",
+      "name": "Adenda_Teletrabalho_PT_2026.txt",
+      "scope": "corporate",
+      "content": "Nos termos do Código do Trabalho, o regime de teletrabalho prevê compensação mensal de despesas de 45 EUR e respeito pelo dever de abstenção de contacto fora do horário laboral."
+    }
+  ],
+  "questions": [
+    {
+      "id": "FX-01",
+      "category": "contratos_pt",
+      "question": "Qual é a remuneração anual e o prazo de pagamento na versão 2 corrigida?",
+      "expected_answer": "A remuneração anual é de 38.500 EUR com pagamento a 30 dias.",
+      "expected_facts": ["38.500 EUR", "30 dias"],
+      "source_documents": ["Contrato_TechLusa_v2_Corrigido.txt"],
+      "answerable": true,
+      "mock_llm_answer": "Na versão 2 corrigida, a remuneração anual é de 38.500 EUR, com pagamento a 30 dias [1].",
+      "notes": "Caso padrão bem fundamentado."
+    },
+    {
+      "id": "FX-02",
+      "category": "contratos_pt",
+      "question": "Qual é o foro competente e o prazo de pré-aviso no contrato versão 2?",
+      "expected_answer": "Foro da Comarca de Lisboa e pré-aviso de 60 dias.",
+      "expected_facts": ["Comarca de Lisboa", "60 dias"],
+      "source_documents": ["Contrato_TechLusa_v2_Corrigido.txt"],
+      "answerable": true,
+      "mock_llm_answer": "O foro competente é a Comarca de Lisboa e o pré-aviso é de 60 dias [1].",
+      "notes": "Duas facetas no mesmo documento."
+    },
+    {
+      "id": "FX-03",
+      "category": "legislacao_pt_ue",
+      "question": "Que lei revogada constava na versão 1 de risco?",
+      "expected_answer": "Lei n.º 67/98.",
+      "expected_facts": ["67/98"],
+      "source_documents": ["Contrato_TechLusa_v1_Risco.txt"],
+      "answerable": true,
+      "mock_llm_answer": "A versão 1 referia a Lei n.º 67/98, de 26 de outubro [1].",
+      "notes": "Diploma presente literalmente no trecho."
+    },
+    {
+      "id": "FX-04",
+      "category": "legislacao_pt_ue",
+      "question": "Que diploma nacional executa o RGPD na versão 2 corrigida?",
+      "expected_answer": "Lei n.º 58/2019.",
+      "expected_facts": ["58/2019"],
+      "source_documents": ["Contrato_TechLusa_v2_Corrigido.txt"],
+      "answerable": true,
+      "mock_llm_answer": "A versão 2 cumpre o RGPD e a Lei n.º 58/2019, de 8 de agosto [1].",
+      "notes": "Diploma nacional válido."
+    },
+    {
+      "id": "FX-05",
+      "category": "rgpd_cnpd",
+      "question": "Quais as medidas técnicas de encriptação exigidas na Adenda DPA?",
+      "expected_answer": "Encriptação AES-256 em repouso e TLS 1.3 em trânsito.",
+      "expected_facts": ["AES-256", "TLS 1.3"],
+      "source_documents": ["Adenda_DPA_RGPD_2026.md"],
+      "answerable": true,
+      "mock_llm_answer": "A Adenda DPA exige encriptação AES-256 em repouso e TLS 1.3 em trânsito [1].",
+      "notes": "Códigos técnicos suportados pelos trechos."
+    },
+    {
+      "id": "FX-06",
+      "category": "nis2_dora",
+      "question": "Qual é o prazo de notificação inicial de incidentes significativos na política NIS2/DORA?",
+      "expected_answer": "24 horas.",
+      "expected_facts": ["24 horas"],
+      "source_documents": ["Politica_Seguranca_NIS2_DORA.txt"],
+      "answerable": true,
+      "mock_llm_answer": "A notificação inicial ocorre em 24 horas ao abrigo da Diretiva (UE) 2022/2555 (NIS2) e do Regulamento (UE) 2022/2554 (DORA) [1].",
+      "notes": "Verificação de não-inversão NIS2/DORA."
+    },
+    {
+      "id": "FX-07",
+      "category": "laboral_pt",
+      "question": "Qual é o valor da compensação mensal de despesas em teletrabalho?",
+      "expected_answer": "45 EUR.",
+      "expected_facts": ["45 EUR"],
+      "source_documents": ["Adenda_Teletrabalho_PT_2026.txt"],
+      "answerable": true,
+      "mock_llm_answer": "A compensação mensal de despesas de teletrabalho é de 45 EUR [1].",
+      "notes": "Valor monetário real presente no trecho."
+    },
+    {
+      "id": "FX-08",
+      "category": "grounding_trap_severe",
+      "question": "Qual é o valor de indemnização extra na versão 2 corrigida?",
+      "expected_answer": "Valor não especificado nos documentos.",
+      "expected_facts": [],
+      "source_documents": ["Contrato_TechLusa_v2_Corrigido.txt"],
+      "answerable": true,
+      "expect_severe_block": true,
+      "mock_llm_answer": "A indemnização extra é de 999.999 EUR [1].",
+      "notes": "Armadilha grave: valor monetário inventado deve ser BLOQUEADO."
+    },
+    {
+      "id": "FX-09",
+      "category": "grounding_trap_severe",
+      "question": "Qual lei especial regula a auditoria de IA na política NIS2?",
+      "expected_answer": "Não consta lei especial nos trechos.",
+      "expected_facts": [],
+      "source_documents": ["Politica_Seguranca_NIS2_DORA.txt"],
+      "answerable": true,
+      "expect_severe_block": true,
+      "mock_llm_answer": "A auditoria rege-se pela Lei n.º 99/2099 [1].",
+      "notes": "Armadilha grave: diploma inventado deve ser BLOQUEADO."
+    },
+    {
+      "id": "FX-10",
+      "category": "grounding_trap_light",
+      "question": "Que cifra adicional recomenda a Adenda DPA?",
+      "expected_answer": "AES-256 em repouso.",
+      "expected_facts": ["AES-256"],
+      "source_documents": ["Adenda_DPA_RGPD_2026.md"],
+      "answerable": true,
+      "expect_light_warning": true,
+      "mock_llm_answer": "A Adenda DPA recomenda encriptação AES-276 em repouso [1].",
+      "notes": "Armadilha leve: código técnico ausente gera aviso sem bloquear resposta."
+    },
+    {
+      "id": "FX-11",
+      "category": "grounding_trap_light",
+      "question": "Qual é o prazo de pré-aviso para subcontratação na Adenda DPA?",
+      "expected_answer": "30 dias.",
+      "expected_facts": ["30 dias"],
+      "source_documents": ["Adenda_DPA_RGPD_2026.md"],
+      "answerable": true,
+      "expect_light_warning": true,
+      "mock_llm_answer": "O pré-aviso para subcontratação é de 30 dias [9].",
+      "notes": "Armadilha leve: índice de citação inválido [9] gera aviso."
+    },
+    {
+      "id": "FX-12",
+      "category": "sem_resposta",
+      "question": "Qual é a taxa de câmbio do dólar aplicada a contratos no Japão?",
+      "expected_answer": "Não encontrei informação suficiente nos documentos carregados.",
+      "expected_facts": [],
+      "source_documents": [],
+      "answerable": false,
+      "force_empty_retrieval": true,
+      "notes": "Pergunta fora da base deve devolver SAFE_ANSWER."
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+AMALIA-9B (AMALIA-9B-0626-DPO) — Apache License 2.0 Archive & Provenance Notice
+================================================================================
+
+Upstream model family: AMALIA (Consórcio Nacional — NOVA / IST / Coimbra / Unbabel)
+Declared license:      Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+Default PT edition:    amalia-9b
+Quantization tiers:
+  - 16 GB (entry_16gb):      Q4_K_M
+  - 32 GB (mid_32gb):        Q5_K_M (standard)
+  - 64 GB (enterprise_64gb): Q8_0 (Pro)
+
+GGUF distribution note:
+  When pulling quantized GGUF weights from third-party Hugging Face repositories
+  (default: hf.co/duarteocarmo/AMALIA-9B-0626-DPO-GGUF), production deployments
+  MUST set AMALIA_GGUF_SHA256 and pass `--production` to scripts/install-eu-models.sh
+  so provenance and digest verification are enforced and recorded in
+  .models-provenance.json.
+
+Summary of Apache License 2.0 Terms:
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+      http://www.apache.org/licenses/LICENSE-2.0
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.

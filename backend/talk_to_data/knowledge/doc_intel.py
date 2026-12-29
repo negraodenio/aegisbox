@@ -993,3 +993,178 @@ def extract_document_xray(
         },
         "disclaimer": DISCLAIMER_DOC_INTEL,
     }
+
+
+_MISSING_CLAUSE_TEMPLATES: dict[str, str] = {
+    "Cláusula de Cessação / Rescisão": (
+        "O presente contrato pode ser resolvido por incumprimento grave não sanado no prazo de "
+        "[PREENCHER: PRAZO DE SANAÇÃO DE INCUMPRIMENTO] após interpelação escrita, ou denunciado mediante "
+        "pré-aviso escrito de [PREENCHER: PRAZO DE PRÉ-AVISO]."
+    ),
+    "Cláusula de Confidencialidade": (
+        "As Partes obrigam-se a manter estrita confidencialidade e sigilo sobre toda a informação técnica, "
+        "comercial, financeira e documental acedida no âmbito deste instrumento, mantendo-se este dever após "
+        "a cessação do contrato pelo período de [PREENCHER: PRAZO PÓS-CONTRATUAL DE CONFIDENCIALIDADE]."
+    ),
+    "Cláusula RGPD / Subcontratação (Art. 28.º)": (
+        "O tratamento de dados pessoais observa integralmente o Regulamento (UE) 2016/679 (RGPD) e a "
+        "Lei n.º 58/2019, de 8 de agosto. Existindo subcontratação de dados por conta da Primeira Outorgante, "
+        "as Partes celebram Acordo de Tratamento de Dados (DPA) nos termos do Artigo 28.º do RGPD, garantindo "
+        "residência na UE/EEE e notificação de violações em prazo não superior a 24 horas (apoio às 72h CNPD)."
+    ),
+    "Lei Aplicável e Foro": (
+        "O presente contrato rege-se pela lei portuguesa, sendo competente o "
+        "[PREENCHER: COMARCA DO FORO COMPETENTE], com renúncia expressa a qualquer outro."
+    ),
+    "Governação e Revisão": (
+        "O presente documento fica sujeito a revisão formal periódica ([PREENCHER: VIGÊNCIA E PERIODICIDADE DE REVISÃO]) "
+        "sob responsabilidade do proprietário documental identificado e registo auditável de aprovações."
+    ),
+}
+
+_INLINE_DEPRECATED_REPLACEMENTS: list[tuple[re.Pattern[str], str, str]] = [
+    (
+        re.compile(r"\bLei\s+n\.?[º°]?\s*67/98\b", re.IGNORECASE),
+        "Regulamento (UE) 2016/679 (RGPD) e Lei n.º 58/2019, de 8 de agosto",
+        "Substituída referência revogada à Lei n.º 67/98 por RGPD e Lei n.º 58/2019.",
+    ),
+    (
+        re.compile(r"\bDiretiva\s+95/46/CE\b", re.IGNORECASE),
+        "Regulamento (UE) 2016/679 (RGPD)",
+        "Substituída referência revogada à Diretiva 95/46/CE pelo RGPD.",
+    ),
+    (
+        re.compile(r"\b(?:Decreto-Lei\s+n\.?[º°]?\s*143/2008|Diretiva\s+\(UE\)\s*2016/1148)\b", re.IGNORECASE),
+        "Diretiva (UE) 2022/2555 (NIS2)",
+        "Atualizada referência NIS1/DL 143/2008 para a Diretiva (UE) 2022/2555 (NIS2).",
+    ),
+]
+
+
+def apply_accepted_corrections(
+    original_text: str,
+    accepted_findings: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Deterministically apply ONLY human-ACCEPTED doc_intel findings to document text.
+
+    Raises ValueError if the list is empty or if any finding lacks ACCEPTED status
+    and a recorded human reviewer_id.
+    """
+    if not accepted_findings:
+        raise ValueError("Nenhuma correção aceite para aplicar.")
+
+    for f in accepted_findings:
+        status = str(f.get("validation_status") or "").upper()
+        reviewer = str(f.get("reviewer_id") or "").strip()
+        if status != "ACCEPTED" or not reviewer:
+            raise ValueError("Nenhuma correção pode ser aplicada sem decisão humana ACCEPTED registada.")
+
+    updated_text = original_text or ""
+    applied_records: list[dict[str, Any]] = []
+
+    for f in accepted_findings:
+        fid = str(f.get("id") or "")
+        sec = str(f.get("section_reference") or "Revisão Documental").strip()
+        cat = str(f.get("category") or "")
+        orig = str(f.get("original_text") or "").strip()
+        corr = str(f.get("proposed_correction") or "").strip()
+        expl = str(f.get("explanation") or "").strip()
+        note = str(f.get("review_note") or "").strip()
+        accepted_by = str(f.get("reviewer_id") or "").strip()
+        accepted_at = f.get("reviewed_at")
+
+        applied_mode = ""
+        summary_msg = ""
+
+        # 1. Explicit custom human replacement text via review_note="TEXTO: ..."
+        if note.startswith("TEXTO:") and orig and not orig.startswith("(") and orig in updated_text:
+            custom = note[6:].strip()
+            if custom:
+                updated_text = updated_text.replace(orig, custom, 1)
+                applied_mode = "inline_replace"
+                summary_msg = f"Substituição manual aplicada em '{sec}'."
+
+        # 2. Deprecated legal reference replacement
+        if not applied_mode and (
+            sec == "Referências Normativas"
+            or any(rx.search(orig) or rx.search(expl) for rx, _, _ in _INLINE_DEPRECATED_REPLACEMENTS)
+        ):
+            for rx, repl, msg in _INLINE_DEPRECATED_REPLACEMENTS:
+                if (rx.search(orig) or rx.search(expl)) and rx.search(updated_text):
+                    updated_text = rx.sub(repl, updated_text)
+                    applied_mode = "inline_replace"
+                    summary_msg = msg
+                    break
+
+        # 3. Technical insecure http:// upgrade (non-localhost)
+        if not applied_mode and (sec == "Segurança de Transporte" or "http://" in orig.lower()):
+            def _upgrade_http(match: re.Match[str]) -> str:
+                return "https://"
+
+            new_text, count = re.subn(
+                r"http://(?!localhost\b|127\.0\.0\.1\b)",
+                _upgrade_http,
+                updated_text,
+                flags=re.IGNORECASE,
+            )
+            if count > 0:
+                updated_text = new_text
+                applied_mode = "inline_replace"
+                summary_msg = f"Atualizado(s) {count} endereço(s) http:// não local(is) para https://."
+
+        # 4. Unlimited liability replacement (no silent cap — uses [PREENCHER])
+        if not applied_mode and sec == "Responsabilidade Contratual":
+            new_text, count = re.subn(
+                r"\b(?:responsabilidade\s+ilimitada|sem\s+limite\s+de\s+responsabilidade)\b",
+                "responsabilidade contratual limitada a [PREENCHER: LIMITE DE RESPONSABILIDADE CONTRATUAL] (exceto dolo ou obrigação legal inderrogável)",
+                updated_text,
+                flags=re.IGNORECASE,
+            )
+            if count > 0:
+                updated_text = new_text
+                applied_mode = "inline_replace"
+                summary_msg = "Substituída responsabilidade ilimitada por teto explícito [PREENCHER]."
+
+        # 5. Auto-renewal without notice (no silent deadline — uses [PREENCHER])
+        if not applied_mode and sec == "Renovação Contratual":
+            m_ren = re.search(r"([^\n]*renova[çc][ãa]o\s+autom[áa]tica[^\n]*)", updated_text, re.IGNORECASE)
+            if m_ren:
+                line = m_ren.group(1)
+                addition = " Qualquer das Partes pode opor-se à renovação mediante pré-aviso escrito de [PREENCHER: PRAZO DE PRÉ-AVISO]."
+                updated_text = updated_text[: m_ren.end()] + addition + updated_text[m_ren.end() :]
+                applied_mode = "inline_replace"
+                summary_msg = "Acrescentado mecanismo de oposição à renovação automática com [PREENCHER]."
+
+        # 6. Missing section/clause -> append clean PT-PT clause using Phase 3 placeholders
+        if not applied_mode and orig.startswith("("):
+            body = _MISSING_CLAUSE_TEMPLATES.get(sec) or corr or expl
+            sep = "\n\n" if updated_text.strip() else ""
+            updated_text = updated_text.rstrip() + f"{sep}## {sec}\n{body}\n"
+            applied_mode = "clause_appended"
+            summary_msg = f"Inserida nova secção '{sec}'."
+
+        # 7. Fallback -> append explicit review block (never silently drops an accepted finding)
+        if not applied_mode:
+            body = corr or expl or "Correção aceite para revisão."
+            sep = "\n\n" if updated_text.strip() else ""
+            updated_text = updated_text.rstrip() + f"{sep}## Revisão Aplicada — {sec}\n{body}\n"
+            applied_mode = "revision_appended"
+            summary_msg = f"Registada revisão aceite para '{sec}'."
+
+        applied_records.append({
+            "finding_id": fid,
+            "section_reference": sec,
+            "category": cat,
+            "mode": applied_mode,
+            "accepted_by": accepted_by,
+            "accepted_at": accepted_at,
+            "summary": summary_msg,
+        })
+
+    clause_diffs, diff_summary = compute_clause_diffs(original_text or "", updated_text)
+    return {
+        "updated_text": updated_text,
+        "applied": applied_records,
+        "clause_diffs": clause_diffs,
+        "diff_summary": diff_summary,
+    }

@@ -1,0 +1,16 @@
+[Unit]
+Description=AegisBox Europe Offline Egress Firewall (DOCKER-USER)
+Requires=docker.service aegisbox.service
+After=docker.service aegisbox.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/aegisbox/linux-edition
+ExecStart=/opt/aegisbox/linux-edition/scripts/configure-offline-firewall.sh --apply --from-systemd
+ExecStop=/opt/aegisbox/linux-edition/scripts/configure-offline-firewall.sh --undo --from-systemd
+TimeoutStartSec=60
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

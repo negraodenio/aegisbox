@@ -62,9 +62,30 @@ if [[ "${ALLOW_REGISTRATION:-false}" == "true" ]]; then
   echo "WARN: ALLOW_REGISTRATION=true está ativo. Feche o registo após criar o administrador inicial: scripts/close-registration.sh" >&2
 fi
 
+edition_val="$(printf '%s' "${AEGISBOX_EDITION:-pt}" | tr '[:upper:]' '[:lower:]')"
+case "${edition_val}" in
+  pt|fr|es|de|pl) ;;
+  *)
+    echo "ERROR: AEGISBOX_EDITION inválido (${edition_val}). Use: pt | fr | es | de | pl." >&2
+    exit 1
+    ;;
+esac
+
+if [[ "${edition_val}" == "pt" && -n "${CHAT_MODEL:-}" ]]; then
+  chat_low="$(printf '%s' "${CHAT_MODEL}" | tr '[:upper:]' '[:lower:]')"
+  if [[ "${chat_low}" != amalia* ]]; then
+    if [[ "${AEGISBOX_ENABLE_EUROLLM:-false}" == "true" && "${chat_low}" == eurollm* ]]; then
+      :
+    else
+      echo "ERROR: Na edição PT (AEGISBOX_EDITION=pt), CHAT_MODEL deve ser AMALIA (atual: ${CHAT_MODEL}). Mistral/Ministral/Teuken não são permitidos na edição PT." >&2
+      exit 1
+    fi
+  fi
+fi
+
 perms="$(stat -c '%a' "${ENV_FILE}" 2>/dev/null || echo '600')"
 if [[ "${perms}" != "600" && "${perms}" != "400" ]]; then
   echo "WARN: Recomenda-se chmod 600 em ${ENV_FILE} (atual: ${perms})." >&2
 fi
 
-echo "AEGISBOX_ENV_VALID profile=${AEGISBOX_DEPLOYMENT_PROFILE:-unconfigured} endpoints=${endpoints_val} allow_registration=${ALLOW_REGISTRATION:-unset}"
+echo "AEGISBOX_ENV_VALID edition=${edition_val} profile=${AEGISBOX_DEPLOYMENT_PROFILE:-unconfigured} endpoints=${endpoints_val} allow_registration=${ALLOW_REGISTRATION:-unset}"

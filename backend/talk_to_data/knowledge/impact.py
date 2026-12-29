@@ -19,14 +19,25 @@ def analyze_impact(
     query: str | None = None,
     depth: int = 3,
     limit: int = 100,
+    allowed_document_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Identify affected documents, policies, controls, systems, contracts, and procedures."""
     tid = _require_tenant(tenant_id)
     bounded_depth = validate_depth(depth)
 
-    seed = repo.get_entity(tid, entity_id) if entity_id else None
+    seed = None
+    if entity_id:
+        if allowed_document_ids is None:
+            seed = repo.get_entity(tid, entity_id)
+        else:
+            ent_docs = repo.list_entity_document_ids(tid, [entity_id])
+            if ent_docs.get(entity_id, set()) & allowed_document_ids:
+                seed = repo.get_entity(tid, entity_id)
     if not seed and query:
-        matches, _ = repo.list_entities(tid, query=query.strip(), limit=5)
+        matches, _ = repo.list_entities(tid, query=query.strip(), limit=25 if allowed_document_ids is not None else 5)
+        if allowed_document_ids is not None and matches:
+            ent_docs = repo.list_entity_document_ids(tid, [m["id"] for m in matches])
+            matches = [m for m in matches if ent_docs.get(m["id"], set()) & allowed_document_ids]
         seed = matches[0] if matches else None
 
     if not seed:
@@ -40,7 +51,14 @@ def analyze_impact(
             "disclaimer": "Nenhuma entidade correspondente encontrada no grafo para análise de impacto.",
         }
 
-    sub = traverse_graph(repo, tid, seed["id"], depth=bounded_depth, limit=min(limit, 200))
+    sub = traverse_graph(
+        repo,
+        tid,
+        seed["id"],
+        depth=bounded_depth,
+        limit=min(limit, 200),
+        allowed_document_ids=allowed_document_ids,
+    )
     edges_by_node: dict[str, list[dict[str, Any]]] = {}
     doc_ids: set[str] = set()
     for e in sub["edges"]:
@@ -86,6 +104,8 @@ def analyze_impact(
             inferred.append(entry)
 
     evidence = repo.get_entity_evidence(tid, seed["id"], limit=20)
+    if allowed_document_ids is not None:
+        evidence = [ev for ev in evidence if str(ev.get("document_id") or "") in allowed_document_ids]
     return {
         "found": True,
         "seed_entity": seed,

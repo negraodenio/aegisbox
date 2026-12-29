@@ -70,21 +70,21 @@ const PROFILES = [
     name: 'Entry — 16 GB RAM',
     badge: 'Equipas & Consultórios',
     cpu: '4+ vCPUs · SSD NVMe',
-    desc: 'Core IA local (Ministral 3B), RAG 3 camadas, Centro de Controlo completo e auditorias de segurança on-demand.',
+    desc: 'AMALIA-9B Q4_K_M (hardware limitado), RAG 3 camadas, Centro de Controlo completo e auditorias de segurança on-demand.',
     featured: false,
   },
   {
-    name: 'Mid — 32 GB RAM',
+    name: 'Standard — 32 GB Dual-Channel',
     badge: 'Recomendado',
-    cpu: '6–8 vCPUs · SSD NVMe',
-    desc: 'Stack completo com embeddings BGE-M3, modelos europeus 7B/8B (Mistral / Amália / Teuken), GraphRAG contínuo e conformidade UE.',
+    cpu: '6–8 vCPUs · iGPU Vulkan/ROCm · NVMe',
+    desc: 'AMALIA-9B Q5_K_M padrão com embeddings bge-m3:567m, offload iGPU opcional, GraphRAG contínuo e conformidade PT/UE.',
     featured: true,
   },
   {
-    name: 'Enterprise — 64 GB+ RAM',
+    name: 'Pro — 64 GB+ Dual-Channel',
     badge: 'Sociedades & Grupos',
-    cpu: '8–16 vCPUs · NVMe RAID',
-    desc: 'Concorrência elevada para dezenas de utilizadores simultâneos, modelos de raciocínio local maiores e sensores de rede opcionais.',
+    cpu: '8–16 vCPUs · iGPU/GPU · NVMe RAID',
+    desc: 'AMALIA-9B Q8_0 de máxima fidelidade, concorrência elevada e sensores de rede opcionais.',
     featured: false,
   },
 ] as const;
@@ -103,7 +103,7 @@ const COMPARISON = [
   {
     criterion: 'Modelos de Linguagem',
     cloud: 'Dependência de fornecedor único e alterações opacas',
-    aegis: 'Modelos europeus locais (Mistral / Ministral) via Ollama offline',
+    aegis: 'Edição PT soberana com AMALIA-9B (Apache 2.0) via Ollama offline',
   },
   {
     criterion: 'Transporte & Acesso LAN',
@@ -251,8 +251,8 @@ export default function LandingPage() {
               },
               {
                 icon: Cpu,
-                title: 'Modelos Europeus Locais',
-                sub: 'Ministral / Mistral + embeddings BGE-M3 em Ollama offline',
+                title: 'AMALIA-9B PT-PT Local',
+                sub: 'Q5_K_M padrão (32 GB) + embeddings BGE-M3 em Ollama offline',
               },
             ].map((item) => {
               const Icon = item.icon;

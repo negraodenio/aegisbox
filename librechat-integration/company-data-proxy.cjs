@@ -34,10 +34,26 @@ const ROUTES = [
   [new RegExp(`^/documents/${ID}/validation-export(?:\\?format=(?:docx|md|pdf|redline_docx))?$`), ['GET']],
   [new RegExp(`^/documents/${ID}/xray$`), ['GET']],
   [new RegExp(`^/documents/${ID}/content$`), ['GET', 'PUT']],
+  [new RegExp(`^/documents/${ID}/apply-corrections$`), ['POST']],
   [new RegExp(`^/documents/${ID}/versions$`), ['GET']],
   [new RegExp(`^/documents/${ID}/versions/[1-9][0-9]{0,3}/restore$`), ['POST']],
+  [new RegExp(`^/documents/${ID}/versions/[1-9][0-9]{0,3}/redline-docx(?:\\?against=[1-9][0-9]{0,3})?$`), ['GET']],
   [new RegExp(`^/documents/${ID}/placeholders$`), ['GET']],
   [new RegExp(`^/documents/${ID}/fill-template$`), ['POST']],
+  [new RegExp(`^/documents/${ID}/group$`), ['PATCH']],
+  [new RegExp(`^/documents/${ID}/deposit-preview$`), ['POST']],
+  [new RegExp(`^/documents/${ID}/deposit$`), ['POST']],
+  [/^\/vault\/transparency$/, ['GET']],
+  [/^\/offboarding\/[a-fA-F0-9]{24}\/(?:export-zip|erase)$/, ['POST']],
+  [new RegExp(`^/offboarding/certificates/${AEGIS_ID}/pdf$`), ['GET']],
+  [/^\/groups$/, ['GET', 'POST']],
+  [new RegExp(`^/groups/${AEGIS_ID}$`), ['DELETE']],
+  [new RegExp(`^/groups/${AEGIS_ID}/members$`), ['POST']],
+  [new RegExp(`^/groups/${AEGIS_ID}/members/[a-fA-F0-9]{24}$`), ['DELETE']],
+  [/^\/auth\/mfa\/status$/, ['GET']],
+  [/^\/auth\/mfa\/policy$/, ['GET', 'PATCH']],
+  [/^\/auth\/mfa\/(?:enroll|verify)$/, ['POST']],
+  [/^\/control-center\/usage-report(?:\?days=[1-9][0-9]{0,2})?$/, ['GET']],
   [new RegExp(`^/documents/${ID}$`), ['DELETE']],
   [new RegExp(`^/documents/${ID}/retry$`), ['POST']],
   [new RegExp(`^/documents/${ID}/download$`), ['GET']],
@@ -66,7 +82,7 @@ const ROUTES = [
   [/^\/control-center\/platform\/config$/, ['GET', 'PATCH']],
   [/^\/control-center\/export\/(?:config|diagnostics)$/, ['GET']],
   [/^\/control-center\/audit(?:\?(?:(?:limit=(?:[1-9][0-9]?|1[0-9]{2}|200)|offset=(?:0|[1-9][0-9]{0,4}|100000)|source=[a-z_]{1,32}|q=[A-Za-z0-9._:@%+-]{1,64})(?:&(?:limit=(?:[1-9][0-9]?|1[0-9]{2}|200)|offset=(?:0|[1-9][0-9]{0,4}|100000)|source=[a-z_]{1,32}|q=[A-Za-z0-9._:@%+-]{1,64})){0,3}))?$/, ['GET']],
-  [/^\/knowledge\/(?:health|statistics)$/, ['GET']],
+  [/^\/knowledge\/(?:health|statistics(?:\?[A-Za-z0-9_.=&%-]{1,240})?)$/, ['GET']],
   [/^\/knowledge\/entities(?:\?[A-Za-z0-9_.=&%-]{1,240})?$/, ['GET']],
   [/^\/knowledge\/entities\/search$/, ['POST']],
   [new RegExp(`^/knowledge/entities/${AEGIS_ID}$`), ['GET']],
@@ -89,8 +105,14 @@ const ROUTES = [
   [new RegExp(`^/adaptive-ingestion/units/${AEGIS_ID}$`), ['GET']],
   [new RegExp(`^/adaptive-ingestion/ingest/${ID}$`), ['POST']],
   [/^\/users$/, ['GET', 'POST']],
+  [/^\/users\/invites$/, ['GET', 'POST']],
+  [/^\/users\/invites\/accept$/, ['POST']],
+  [/^\/users\/invites\/inv-[a-fA-F0-9]{16}$/, ['DELETE']],
+  [/^\/users\/recovery-codes\/regenerate$/, ['POST']],
+  [/^\/users\/recover$/, ['POST']],
   [/^\/users\/[a-fA-F0-9]{24}$/, ['DELETE']],
   [/^\/users\/[a-fA-F0-9]{24}\/role$/, ['PATCH']],
+  [/^\/users\/[a-fA-F0-9]{24}\/(?:suspend|conversations-export)$/, ['POST']],
 ];
 const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'content-length', 'cache-control'];
 const MESSAGES = {
@@ -221,10 +243,12 @@ module.exports = function createCompanyDataProxy(options = {}) {
       res.end(body);
     }
 
-    // Explicit malformed/missing Authorization fails 401 before touching backend.
-    // Cookies never authenticate this proxy, even if LibreChat has a refresh cookie.
+    // Only invite acceptance and recovery code reset may run without a Bearer session.
+    // Strict Origin + X-TTD-Client CSRF checks and body limits still apply to every route.
+    const isPublicUserAction =
+      req.method === 'POST' && ['/users/invites/accept', '/users/recover'].includes(req.url);
     const authorization = singleHeader(req, 'authorization');
-    if (typeof authorization !== 'string' || authorization.length > 16007 || !BEARER.test(authorization)) {
+    if (!isPublicUserAction && (typeof authorization !== 'string' || authorization.length > 16007 || !BEARER.test(authorization))) {
       fail(401);
       return;
     }
@@ -247,7 +271,8 @@ module.exports = function createCompanyDataProxy(options = {}) {
     const isContentWrite =
       (req.method === 'POST' && ['/documents/generate', '/documents/export-docx', '/documents/export-pdf'].includes(req.url)) ||
       (req.method === 'PUT' && new RegExp(`^/documents/${ID}/content$`).test(req.url)) ||
-      (req.method === 'POST' && new RegExp(`^/documents/${ID}/fill-template$`).test(req.url));
+      (req.method === 'POST' && new RegExp(`^/documents/${ID}/fill-template$`).test(req.url)) ||
+      (req.method === 'POST' && /^\/offboarding\/[a-fA-F0-9]{24}\/export-zip$/.test(req.url));
     const limit = req.method === 'POST' && req.url === '/documents' ? UPLOAD_LIMIT : (isContentWrite ? CONTENT_LIMIT : OTHER_LIMIT);
     const length = singleHeader(req, 'content-length');
     if (length === null || (length !== undefined && !/^(0|[1-9][0-9]*)$/.test(length))) {
@@ -268,7 +293,7 @@ module.exports = function createCompanyDataProxy(options = {}) {
     }
 
     if (req.url === '/users' || req.url.startsWith('/users/')) {
-      req.headers.authorization = authorization;
+      if (authorization) req.headers.authorization = authorization;
       Promise.resolve(usersHandler(req, res)).catch(() => fail(502));
       return;
     }

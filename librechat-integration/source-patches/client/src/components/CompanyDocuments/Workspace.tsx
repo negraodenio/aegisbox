@@ -30,9 +30,12 @@ import {
   Spinner,
 } from '@librechat/client';
 import type {
+  ApplyCorrectionsResponse,
   CompanyDocument,
   CompareResponse,
   ComplianceAssessment,
+  DepositPreviewResponse,
+  DepositResponse,
   DocumentContentResponse,
   DocumentTemplate,
   DocumentVersionInfo,
@@ -40,6 +43,7 @@ import type {
   GenerateDraftResponse,
   StudioFramework,
   ValidationResponse,
+  VaultTransparencyResponse,
 } from './api';
 import { companyApi, saveBlob } from './api';
 import { humanizeClassification } from './presentation';
@@ -150,16 +154,30 @@ export function ComplianceBadge({ assessment }: { assessment: ComplianceAssessme
   );
 }
 
-export function ValidationModal({ doc, onClose }: { doc: CompanyDocument; onClose: () => void }) {
+export function ValidationModal({
+  doc,
+  onClose,
+  onUpdated,
+}: {
+  doc: CompanyDocument;
+  onClose: () => void;
+  onUpdated?: () => void;
+}) {
   const [reviewType, setReviewType] = useState('auto');
   const [activeTab, setActiveTab] = useState<'frameworks' | 'findings' | 'references'>('frameworks');
   const [data, setData] = useState<ValidationResponse | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [applyResult, setApplyResult] = useState<ApplyCorrectionsResponse | null>(null);
+
+  const isEditable = /\.(md|txt|docx)$/i.test(doc.name);
 
   const run = async (type: string) => {
     setBusy(true);
     setError('');
+    setApplyResult(null);
     try {
       setData(await companyApi.validate(doc.id, type));
     } catch (e) {
@@ -177,6 +195,76 @@ export function ValidationModal({ doc, onClose }: { doc: CompanyDocument; onClos
     void run('auto');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.id]);
+
+  const decide = async (
+    findingId: string,
+    decision: 'ACCEPTED' | 'REJECTED' | 'DEFERRED',
+  ) => {
+    setDecidingId(findingId);
+    setError('');
+    try {
+      const res = await companyApi.decideFinding(findingId, decision);
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              findings: prev.findings.map((item) =>
+                item.id === findingId ? { ...item, ...res.finding } : item,
+              ),
+            }
+          : prev,
+      );
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setDecidingId(null);
+    }
+  };
+
+  const applyAccepted = async () => {
+    if (!data) return;
+    const acceptedIds = data.findings
+      .filter((f) => f.validation_status === 'ACCEPTED')
+      .map((f) => f.id);
+    if (acceptedIds.length === 0) return;
+    setApplying(true);
+    setError('');
+    try {
+      const res = await companyApi.applyCorrections(doc.id, {
+        job_id: data.job.id,
+        finding_ids: acceptedIds,
+      });
+      setApplyResult(res);
+      onUpdated?.();
+    } catch (e) {
+      setError(
+        e instanceof Error && e.name === 'CompanyApiError'
+          ? 'Não foi possível aplicar as correções aceites. Verifique permissões e formato do documento.'
+          : errMsg(e),
+      );
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const downloadAppliedRedline = async () => {
+    if (!applyResult) return;
+    try {
+      const blob = await companyApi.downloadVersionRedlineDocx(
+        doc.id,
+        applyResult.version_number,
+        applyResult.previous_version,
+      );
+      saveBlob(
+        blob,
+        `redline_${safeName(doc.name.replace(/\.[^.]+$/, ''))}_v${applyResult.previous_version}_to_v${applyResult.version_number}.docx`,
+      );
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const acceptedCount = data?.findings.filter((f) => f.validation_status === 'ACCEPTED').length ?? 0;
 
   const download = async (format: 'docx' | 'md' | 'pdf' | 'redline_docx') => {
     try {
@@ -353,6 +441,56 @@ export function ValidationModal({ doc, onClose }: { doc: CompanyDocument; onClos
 
             {activeTab === 'findings' && (
               <section className="flex flex-col gap-2.5">
+                {data.findings.length > 0 && (
+                  <div
+                    data-testid="apply-corrections-bar"
+                    className="border-border-light bg-surface-primary-alt flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                  >
+                    <div className="flex flex-col">
+                      <span className="font-semibold">
+                        Decisões humanas: {acceptedCount} de {data.findings.length} aceite(s)
+                      </span>
+                      <span className="text-text-secondary text-[11px]">
+                        {isEditable
+                          ? 'Apenas achados com decisão Aceite são aplicados. Cria nova versão preservando a anterior.'
+                          : 'Este formato (PDF) não permite edição direta — use Parecer / Redline Word.'}
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      disabled={acceptedCount === 0 || applying || !isEditable}
+                      onClick={() => void applyAccepted()}
+                    >
+                      {applying && <Spinner className="size-3.5" />}
+                      Aplicar correções aceites
+                    </Button>
+                  </div>
+                )}
+
+                {applyResult && (
+                  <div
+                    role="status"
+                    data-testid="corrections-applied-banner"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50/85 px-3 py-2.5 text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/35 dark:text-emerald-100"
+                  >
+                    <span>
+                      <strong>
+                        Nova versão v{applyResult.version_number} criada
+                      </strong>{' '}
+                      (v{applyResult.previous_version} preservada e recuperável) ·{' '}
+                      {applyResult.applied_count} correção(ões) aplicada(s)
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void downloadAppliedRedline()}
+                    >
+                      <GitCompare className="size-3.5" aria-hidden="true" />
+                      Baixar Redline Word (v{applyResult.previous_version} → v{applyResult.version_number})
+                    </Button>
+                  </div>
+                )}
+
                 {data.findings.length === 0 ? (
                   <div className="border-border-light bg-surface-primary-alt rounded-xl border p-4 text-xs">
                     Nenhuma inconformidade objetiva detetada pelas regras atuais. Recomenda-se revisão humana final.
@@ -360,18 +498,40 @@ export function ValidationModal({ doc, onClose }: { doc: CompanyDocument; onClos
                 ) : (
                   data.findings.map((f) => {
                     const sev = SEVERITY_LABEL[f.severity] ?? { label: f.severity, cls: 'bg-slate-100 text-slate-800' };
+                    const dec = f.validation_status || 'PENDING_REVIEW';
+                    const decStyle =
+                      dec === 'ACCEPTED'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200'
+                        : dec === 'REJECTED'
+                          ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200'
+                          : dec === 'DEFERRED'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200';
+                    const decLabel =
+                      dec === 'ACCEPTED'
+                        ? 'Aceite'
+                        : dec === 'REJECTED'
+                          ? 'Rejeitado'
+                          : dec === 'DEFERRED'
+                            ? 'Adiado'
+                            : 'Por rever';
                     return (
                       <div
                         key={f.id}
                         className="border-border-light bg-surface-primary flex flex-col gap-2 rounded-xl border p-3.5 text-xs shadow-sm"
                       >
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${sev.cls}`}>
-                            {sev.label}
-                          </span>
-                          <strong className="text-sm">{f.section_reference}</strong>
-                          <span className="text-text-secondary text-[11px]">
-                            {CATEGORY_LABEL[f.category] ?? f.category}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${sev.cls}`}>
+                              {sev.label}
+                            </span>
+                            <strong className="text-sm">{f.section_reference}</strong>
+                            <span className="text-text-secondary text-[11px]">
+                              {CATEGORY_LABEL[f.category] ?? f.category}
+                            </span>
+                          </div>
+                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${decStyle}`}>
+                            {decLabel}
                           </span>
                         </div>
                         {f.original_text && (
@@ -382,6 +542,40 @@ export function ValidationModal({ doc, onClose }: { doc: CompanyDocument; onClos
                         <p className="leading-relaxed">{f.explanation}</p>
                         <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
                           <strong>Correção proposta:</strong> {f.proposed_correction}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button
+                              size="sm"
+                              variant={dec === 'ACCEPTED' ? 'default' : 'outline'}
+                              disabled={decidingId === f.id || applying}
+                              onClick={() => void decide(f.id, 'ACCEPTED')}
+                            >
+                              Aceitar
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant={dec === 'REJECTED' ? 'default' : 'outline'}
+                              disabled={decidingId === f.id || applying}
+                              onClick={() => void decide(f.id, 'REJECTED')}
+                            >
+                              Rejeitar
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant={dec === 'DEFERRED' ? 'default' : 'outline'}
+                              disabled={decidingId === f.id || applying}
+                              onClick={() => void decide(f.id, 'DEFERRED')}
+                            >
+                              Adiar
+                            </Button>
+                          </div>
+                          {f.reviewer_id && (
+                            <span className="text-text-secondary text-[10px]">
+                              Revisto por {f.reviewer_id.slice(-6)}
+                              {f.reviewed_at ? ` · ${f.reviewed_at.slice(0, 16).replace('T', ' ')}` : ''}
+                            </span>
+                          )}
                         </div>
                       </div>
                     );
@@ -486,6 +680,12 @@ export function DocumentStudioModal({
   const [counterparty, setCounterparty] = useState('');
   const [objective, setObjective] = useState('');
   const [duration, setDuration] = useState('');
+  const [vigencia, setVigencia] = useState('');
+  const [preAviso, setPreAviso] = useState('');
+  const [valor, setValor] = useState('');
+  const [limiteResp, setLimiteResp] = useState('');
+  const [foro, setForo] = useState('');
+  const [prazoSanacao, setPrazoSanacao] = useState('');
   const [notes, setNotes] = useState('');
   const [useAi, setUseAi] = useState(false);
   const [editingText, setEditingText] = useState(false);
@@ -494,6 +694,8 @@ export function DocumentStudioModal({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [draft, setDraft] = useState<GenerateDraftResponse | null>(null);
+  const [showProposalDiff, setShowProposalDiff] = useState(false);
+  const [annexDismissed, setAnnexDismissed] = useState(false);
 
   useEffect(() => {
     companyApi
@@ -527,6 +729,12 @@ export function DocumentStudioModal({
         counterparty,
         objective,
         duration_or_value: duration,
+        vigencia,
+        pre_aviso: preAviso,
+        valor,
+        limite_responsabilidade: limiteResp,
+        foro,
+        prazo_sanacao: prazoSanacao,
         extra_notes: notes,
         frameworks: selectedFw,
         use_ai: useAi,
@@ -534,6 +742,8 @@ export function DocumentStudioModal({
       });
       setDraft(res);
       setEditedContent(res.content);
+      setShowProposalDiff(false);
+      setAnnexDismissed(false);
       if (save) {
         setMessage(
           save === 'personal'
@@ -555,6 +765,20 @@ export function DocumentStudioModal({
 
   const activeContent = editedContent || draft?.content || '';
 
+  const pendingPlaceholders = (() => {
+    const matches = activeContent.match(/\[PREENCHER:[^\]]+\]/gi) ?? [];
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const m of matches) {
+      const k = m.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        unique.push(m);
+      }
+    }
+    return unique;
+  })();
+
   const saveDraft = async (save: 'personal' | 'corporate') => {
     if (!draft) return;
     setBusy(true);
@@ -568,6 +792,12 @@ export function DocumentStudioModal({
         counterparty,
         objective,
         duration_or_value: duration,
+        vigencia,
+        pre_aviso: preAviso,
+        valor,
+        limite_responsabilidade: limiteResp,
+        foro,
+        prazo_sanacao: prazoSanacao,
         extra_notes: notes,
         frameworks: selectedFw,
         use_ai: false,
@@ -576,6 +806,7 @@ export function DocumentStudioModal({
       });
       setDraft(res);
       setEditedContent(res.content);
+      setShowProposalDiff(false);
       setMessage(
         save === 'personal'
           ? 'Texto exato guardado em Meus Documentos. Será indexado automaticamente.'
@@ -593,29 +824,61 @@ export function DocumentStudioModal({
     }
   };
 
-  const downloadDocx = async () => {
+  const downloadDocx = async (mode: 'draft' | 'final' = 'draft') => {
     if (!draft) return;
     try {
-      const blob = await companyApi.exportDocx(draft.title, activeContent);
-      saveBlob(blob, draft.suggested_docx_filename);
+      const blob = await companyApi.exportDocx(draft.title, activeContent, undefined, mode);
+      const fname =
+        mode === 'final'
+          ? draft.suggested_docx_filename.replace(/\.docx$/i, '_FINAL.docx')
+          : draft.suggested_docx_filename;
+      saveBlob(blob, fname);
     } catch (e) {
-      setError(errMsg(e));
+      setError(
+        e instanceof Error && e.name === 'CompanyApiError' && mode === 'final'
+          ? 'Exportação final bloqueada: preencha todos os campos [PREENCHER: ...] antes de exportar a versão final.'
+          : errMsg(e),
+      );
     }
   };
 
-  const downloadPdf = async () => {
+  const downloadPdf = async (mode: 'draft' | 'final' = 'draft') => {
     if (!draft) return;
     try {
-      const blob = await companyApi.exportPdf(draft.title, activeContent);
-      saveBlob(blob, draft.suggested_filename.replace(/\.md$/i, '.pdf'));
+      const blob = await companyApi.exportPdf(draft.title, activeContent, undefined, mode);
+      const base = draft.suggested_filename.replace(/\.md$/i, '');
+      saveBlob(blob, mode === 'final' ? `${base}_FINAL.pdf` : `${base}.pdf`);
     } catch (e) {
-      setError(errMsg(e));
+      setError(
+        e instanceof Error && e.name === 'CompanyApiError' && mode === 'final'
+          ? 'Exportação final bloqueada: preencha todos os campos [PREENCHER: ...] antes de exportar a versão final.'
+          : errMsg(e),
+      );
     }
   };
 
   const downloadMd = () => {
     if (!draft) return;
     saveBlob(new Blob([activeContent], { type: 'text/markdown;charset=utf-8' }), draft.suggested_filename);
+  };
+
+  const downloadAnnexDocx = async () => {
+    if (!draft?.reference_annex_markdown) return;
+    try {
+      const annexTitle = `Anexo Referências — ${draft.title}`;
+      const blob = await companyApi.exportDocx(annexTitle, draft.reference_annex_markdown, undefined, 'draft');
+      saveBlob(blob, draft.suggested_docx_filename.replace(/\.docx$/i, '_ANEXO_REFERENCIAS.docx'));
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  const downloadAnnexMd = () => {
+    if (!draft?.reference_annex_markdown) return;
+    saveBlob(
+      new Blob([draft.reference_annex_markdown], { type: 'text/markdown;charset=utf-8' }),
+      draft.suggested_filename.replace(/\.md$/i, '_ANEXO_REFERENCIAS.md'),
+    );
   };
 
   const field =
@@ -689,13 +952,62 @@ export function DocumentStudioModal({
               value={objective}
               onChange={(e) => setObjective(e.target.value)}
             />
-            <input
-              aria-label="Duração ou valor"
-              className={field}
-              placeholder="Duração, SLA ou valor contratual (opcional)"
-              value={duration}
-              onChange={(e) => setDuration(e.target.value)}
-            />
+            <fieldset className="border-border-light rounded-xl border p-2.5">
+              <legend className="px-1 text-[11px] font-semibold">
+                Parâmetros jurídicos (sem defaults escondidos — vazios geram [PREENCHER])
+              </legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  aria-label="Vigência"
+                  className={field}
+                  placeholder="Vigência (ex.: 12 meses)"
+                  value={vigencia}
+                  onChange={(e) => setVigencia(e.target.value)}
+                />
+                <input
+                  aria-label="Pré-aviso"
+                  className={field}
+                  placeholder="Pré-aviso (ex.: 60 dias)"
+                  value={preAviso}
+                  onChange={(e) => setPreAviso(e.target.value)}
+                />
+                <input
+                  aria-label="Valor"
+                  className={field}
+                  placeholder="Valor / condições financeiras"
+                  value={valor}
+                  onChange={(e) => setValor(e.target.value)}
+                />
+                <input
+                  aria-label="Limite de responsabilidade"
+                  className={field}
+                  placeholder="Limite de responsabilidade"
+                  value={limiteResp}
+                  onChange={(e) => setLimiteResp(e.target.value)}
+                />
+                <input
+                  aria-label="Foro competente"
+                  className={field}
+                  placeholder="Foro / comarca (ex.: Lisboa)"
+                  value={foro}
+                  onChange={(e) => setForo(e.target.value)}
+                />
+                <input
+                  aria-label="Prazo de sanação"
+                  className={field}
+                  placeholder="Prazo de sanação (ex.: 15 dias úteis)"
+                  value={prazoSanacao}
+                  onChange={(e) => setPrazoSanacao(e.target.value)}
+                />
+              </div>
+              <input
+                aria-label="Duração ou valor"
+                className={`${field} mt-2`}
+                placeholder="Resumo adicional de prazo/SLA (opcional)"
+                value={duration}
+                onChange={(e) => setDuration(e.target.value)}
+              />
+            </fieldset>
             <textarea
               aria-label="Notas"
               className={field}
@@ -728,7 +1040,12 @@ export function DocumentStudioModal({
                           )
                         }
                       />
-                      <span>{fw.name}</span>
+                      <span>
+                        {fw.name}
+                        {fw.clause_version && (
+                          <span className="ml-1 opacity-70">v{fw.clause_version}</span>
+                        )}
+                      </span>
                     </label>
                   );
                 })}
@@ -753,13 +1070,34 @@ export function DocumentStudioModal({
             {draft ? (
               <>
                 <div className="border-border-light bg-surface-primary-alt flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" onClick={() => void downloadDocx()}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={() => void downloadDocx('draft')}>
                       <Download className="size-3.5" aria-hidden="true" />
-                      Baixar Word (.DOCX)
+                      Rascunho (.DOCX)
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => void downloadPdf()}>
-                      PDF
+                    <Button
+                      size="sm"
+                      disabled={pendingPlaceholders.length > 0}
+                      title={
+                        pendingPlaceholders.length > 0
+                          ? 'Preencha todos os campos [PREENCHER: ...] antes de exportar a versão final.'
+                          : 'Exportar versão final para revisão e assinatura'
+                      }
+                      onClick={() => void downloadDocx('final')}
+                    >
+                      <Download className="size-3.5" aria-hidden="true" />
+                      Final (.DOCX)
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => void downloadPdf('draft')}>
+                      Rascunho (.PDF)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={pendingPlaceholders.length > 0}
+                      onClick={() => void downloadPdf('final')}
+                    >
+                      Final (.PDF)
                     </Button>
                     <Button size="sm" variant="outline" onClick={downloadMd}>
                       Markdown
@@ -785,6 +1123,111 @@ export function DocumentStudioModal({
                   </div>
                 </div>
                 {message && <p role="status" className="text-xs font-medium text-emerald-700">{message}</p>}
+                {pendingPlaceholders.length > 0 && (
+                  <div
+                    role="alert"
+                    data-testid="unfilled-placeholders-banner"
+                    className="rounded-xl border border-amber-300 bg-amber-50/90 px-3 py-2 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100"
+                  >
+                    <strong>
+                      Exportação Final bloqueada ({pendingPlaceholders.length} campo(s) por preencher):
+                    </strong>{' '}
+                    edite o texto ou preencha o formulário para remover os marcadores antes de emitir versão para assinatura:{' '}
+                    <span className="font-mono text-[11px]">{pendingPlaceholders.join(', ')}</span>
+                  </div>
+                )}
+                {draft.clause_versions && draft.clause_versions.length > 0 && (
+                  <div
+                    data-testid="clause-versions-bar"
+                    className="border-border-light bg-surface-primary-alt text-text-secondary flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="font-semibold">Versões das cláusulas:</span>
+                    {draft.clause_versions.map((cv) => (
+                      <span
+                        key={cv.framework_id}
+                        title={cv.revision_note}
+                        className="border-border-light bg-surface-primary rounded border px-1.5 py-0.5 font-mono text-[10px]"
+                      >
+                        {cv.framework_id} v{cv.version} ({cv.updated_at})
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {draft.ai_refinement_status === 'accepted' && (
+                  <div
+                    role="status"
+                    data-testid="ai-refinement-banner"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-3 py-2 text-xs text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100"
+                  >
+                    <strong>Refinamento IA aceite e validado</strong> ({draft.ai_sections_refined ?? 0} secção(ões) ·{' '}
+                    <code>num_ctx={draft.ai_refinement_num_ctx ?? 16384}</code>): todas as cláusulas, prazos, valores e foro foram preservados.
+                  </div>
+                )}
+                {draft.ai_refinement_status === 'unavailable' && (
+                  <div
+                    role="status"
+                    data-testid="ai-refinement-banner"
+                    className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"
+                  >
+                    <strong>Refinamento IA indisponível — rascunho determinístico mantido.</strong>{' '}
+                    {(draft.ai_refinement_reasons ?? []).join(' ')}
+                  </div>
+                )}
+                {draft.ai_refinement_status === 'rejected' && (
+                  <div
+                    role="alert"
+                    data-testid="ai-refinement-banner"
+                    className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50/80 px-3 py-2.5 text-xs text-red-950 dark:border-red-900 dark:bg-red-950/30 dark:text-red-100"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong>
+                        Refinamento IA rejeitado na validação — rascunho determinístico preservado
+                      </strong>
+                      <div className="flex flex-wrap gap-1.5">
+                        {draft.ai_proposed_diff && draft.ai_proposed_diff.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setShowProposalDiff((v) => !v)}
+                          >
+                            {showProposalDiff ? 'Ocultar diff da proposta' : 'Ver proposta IA e diff'}
+                          </Button>
+                        )}
+                        {draft.ai_proposed_content && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setEditedContent(draft.ai_proposed_content ?? '');
+                              setEditingText(true);
+                            }}
+                          >
+                            Aplicar proposta no editor (revisão manual)
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {draft.ai_refinement_reasons && draft.ai_refinement_reasons.length > 0 && (
+                      <ul className="list-disc space-y-0.5 pl-4 text-[11px]">
+                        {draft.ai_refinement_reasons.map((r) => (
+                          <li key={r}>{r}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {showProposalDiff && draft.ai_proposed_diff && (
+                      <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-red-200/70 bg-white/80 p-2 dark:bg-slate-950/40">
+                        {draft.ai_proposed_diff
+                          .filter((c) => c.type !== 'equal')
+                          .map((c) => (
+                            <div key={c.index} className="font-mono text-[11px]">
+                              {c.left_text && <div className="text-red-700 line-through">{c.left_text}</div>}
+                              {c.right_text && <div className="text-emerald-700">{c.right_text}</div>}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {editingText ? (
                   <textarea
                     aria-label="Editar texto do rascunho"
@@ -798,6 +1241,34 @@ export function DocumentStudioModal({
                     className="border-border-light bg-surface-primary max-h-[54vh] flex-1 overflow-auto rounded-xl border p-5 shadow-inner"
                   >
                     <FormattedDraftPaper content={activeContent} />
+                  </div>
+                )}
+                {draft.reference_annex_markdown && !annexDismissed && (
+                  <div
+                    data-testid="reference-annex-card"
+                    className="border-border-light bg-surface-primary-alt flex flex-col gap-2 rounded-xl border p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">
+                          Anexo Separado: Base de Referência Consultada (fora do texto para assinatura)
+                        </p>
+                        <p className="text-text-secondary text-[11px]">
+                          Excertos guardados apenas para apoio à revisão interna — não integram o contrato principal.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button size="sm" variant="outline" onClick={() => void downloadAnnexDocx()}>
+                          Baixar Anexo (.DOCX)
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={downloadAnnexMd}>
+                          Baixar Anexo (.MD)
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setAnnexDismissed(true)}>
+                          Remover anexo
+                        </Button>
+                      </div>
+                    </div>
                   </div>
                 )}
                 <p className="text-text-secondary text-[11px]">{draft.disclaimer}</p>
@@ -1079,7 +1550,6 @@ export function XrayModal({
     </OGDialog>
   );
 }
-
 export function CompareModal({ docs, onClose }: { docs: CompanyDocument[]; onClose: () => void }) {
   const ready = docs.filter((d) => d.status === 'ready');
   const [left, setLeft] = useState(ready[0]?.id ?? '');
@@ -1673,6 +2143,256 @@ export function ClientTemplateModal({
                   Guardar na Base Corporativa
                 </Button>
               )}
+            </div>
+          </div>
+        )}
+      </OGDialogContent>
+    </OGDialog>
+  );
+}
+
+export function VaultTransparencyModal({ onClose }: { onClose: () => void }) {
+  const [data, setData] = useState<VaultTransparencyResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    companyApi
+      .vaultTransparency()
+      .then(setData)
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <OGDialog open onOpenChange={(open) => !open && onClose()}>
+      <OGDialogContent className="max-h-[90vh] w-11/12 max-w-2xl overflow-y-auto" showCloseButton>
+        <OGDialogHeader>
+          <OGDialogTitle className="flex items-center gap-2 text-base">
+            <ShieldCheck className="size-5 text-emerald-600" aria-hidden="true" />
+            A minha privacidade no Cofre AegisBox
+          </OGDialogTitle>
+        </OGDialogHeader>
+        {loading && (
+          <p role="status" className="flex items-center gap-2 py-4 text-xs">
+            <Spinner className="size-4" /> A carregar resumo de privacidade…
+          </p>
+        )}
+        {error && <p role="alert" className="text-text-destructive text-xs">{error}</p>}
+        {data && !loading && (
+          <div className="flex flex-col gap-3 text-xs" data-testid="vault-transparency-content">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="border-border-light bg-surface-primary-alt rounded-xl border p-3">
+                <div className="text-text-secondary text-[11px]">No seu Cofre Pessoal</div>
+                <div className="mt-0.5 text-lg font-bold tabular-nums">{data.personal_documents_count} doc(s)</div>
+              </div>
+              <div className="border-border-light bg-surface-primary-alt rounded-xl border p-3">
+                <div className="text-text-secondary text-[11px]">Depositados na Memória</div>
+                <div className="mt-0.5 text-lg font-bold tabular-nums">{data.deposited_corporate_count} doc(s)</div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 p-3 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+              <h3 className="font-semibold">O que a empresa NÃO vê</h3>
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                {data.what_company_cannot_see.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="border-border-light bg-surface-primary rounded-xl border p-3">
+              <h3 className="font-semibold">O que a empresa vê</h3>
+              <ul className="text-text-secondary mt-1 list-disc space-y-1 pl-4">
+                {data.what_company_sees.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="border-border-light bg-surface-primary rounded-xl border p-3">
+              <h3 className="font-semibold">Os seus direitos</h3>
+              <ul className="text-text-secondary mt-1 list-disc space-y-1 pl-4">
+                {data.your_rights.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+            <p className="rounded-lg border border-amber-200 bg-amber-50/75 p-2.5 text-[11px] text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+              {data.backup_window_note}
+            </p>
+          </div>
+        )}
+      </OGDialogContent>
+    </OGDialog>
+  );
+}
+
+export function DepositToMemoryModal({
+  doc,
+  onClose,
+  onDeposited,
+}: {
+  doc: CompanyDocument;
+  onClose: () => void;
+  onDeposited: () => void;
+}) {
+  const [preview, setPreview] = useState<DepositPreviewResponse | null>(null);
+  const [groupId, setGroupId] = useState('');
+  const [removeFromVault, setRemoveFromVault] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<DepositResponse | null>(null);
+
+  useEffect(() => {
+    companyApi
+      .depositPreview(doc.id)
+      .then(setPreview)
+      .catch((e) => setError(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, [doc.id]);
+
+  const submit = async () => {
+    if (!confirmed) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await companyApi.depositToMemory(doc.id, {
+        confirmed: true,
+        group_id: groupId || null,
+        remove_from_vault: removeFromVault,
+      });
+      setResult(res);
+      onDeposited();
+    } catch (e) {
+      setError(
+        e instanceof Error && e.name === 'CompanyApiError'
+          ? 'Não foi possível depositar na memória corporativa. Verifique as permissões e confirmação.'
+          : errMsg(e),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <OGDialog open onOpenChange={(open) => !open && onClose()}>
+      <OGDialogContent className="max-h-[90vh] w-11/12 max-w-2xl overflow-y-auto" showCloseButton>
+        <OGDialogHeader>
+          <OGDialogTitle className="flex items-center gap-2 text-base">
+            <Save className="size-5 text-indigo-600" aria-hidden="true" />
+            Depositar na Memória da Empresa — {doc.name}
+          </OGDialogTitle>
+        </OGDialogHeader>
+        {loading && (
+          <p role="status" className="flex items-center gap-2 py-4 text-xs">
+            <Spinner className="size-4" /> A executar scanner local de dados pessoais…
+          </p>
+        )}
+        {error && <p role="alert" className="text-text-destructive text-xs">{error}</p>}
+        {result && (
+          <div
+            role="status"
+            data-testid="deposit-success-banner"
+            className="flex flex-col gap-2 rounded-xl border border-emerald-300 bg-emerald-50/85 p-3 text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/35 dark:text-emerald-100"
+          >
+            <p>
+              <strong>Depositado na Memória Corporativa com sucesso.</strong>
+            </p>
+            <p>
+              Autoria registada · SHA-256:{' '}
+              <code className="font-mono text-[11px]">{result.source_sha256}</code>
+            </p>
+            <div className="flex justify-end pt-1">
+              <Button size="sm" onClick={onClose}>Fechar</Button>
+            </div>
+          </div>
+        )}
+        {preview && !result && (
+          <div className="flex flex-col gap-3 text-xs">
+            {preview.pii_scan.has_pii ? (
+              <div
+                role="alert"
+                data-testid="deposit-pii-warning"
+                className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100"
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle className="size-4" aria-hidden="true" />
+                  Scanner local de dados pessoais: {preview.pii_scan.total_matches} ocorrência(s)
+                </div>
+                <p className="mt-1 text-[11px]">{preview.pii_scan.summary}</p>
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[11px]">
+                  {preview.pii_scan.findings.map((f) => (
+                    <li key={f.type}>
+                      {f.label}: {f.count} ({f.masked_samples.join(', ')})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+                {preview.pii_scan.summary}
+              </div>
+            )}
+
+            <div className="border-border-light bg-surface-primary-alt rounded-xl border p-3">
+              <div className="mb-1 text-[11px] font-semibold">Pré-visualização do conteúdo</div>
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] opacity-90">
+                {preview.preview_excerpt || '(Sem pré-visualização textual)'}
+              </pre>
+            </div>
+
+            <label className="flex flex-col gap-1 font-medium">
+              Grupo de destino na Memória Corporativa
+              <select
+                aria-label="Grupo de destino"
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                className="border-border-light bg-surface-primary rounded-lg border px-3 py-2 text-xs"
+              >
+                <option value="">Toda a empresa (geral)</option>
+                {preview.available_groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="text-text-secondary flex items-center gap-2 text-[11px]">
+              <input
+                type="checkbox"
+                checked={removeFromVault}
+                onChange={(e) => setRemoveFromVault(e.target.checked)}
+              />
+              Remover a cópia do meu Cofre Pessoal após o depósito (limpa ambos os índices pessoais)
+            </label>
+
+            <label className="flex items-start gap-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-2.5 text-[11px] dark:border-indigo-900 dark:bg-indigo-950/25">
+              <input
+                type="checkbox"
+                aria-label="Confirmação explícita de depósito"
+                checked={confirmed}
+                onChange={(e) => setConfirmed(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Confirmo explicitamente que pretendo partilhar este documento com a Memória Corporativa
+                selecionada, ficando registada a minha autoria e o hash SHA-256 na auditoria.
+              </span>
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={onClose}>
+                Cancelar
+              </Button>
+              <Button
+                size="sm"
+                disabled={!confirmed || submitting}
+                onClick={() => void submit()}
+              >
+                {submitting && <Spinner className="size-3.5" />}
+                Confirmar depósito na memória
+              </Button>
             </div>
           </div>
         )}

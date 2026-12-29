@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# AegisBox Europe — Debian 12 Server Minimal Installer (Reversible, No Overwrite)
+# AegisBox Europe — Debian 12/13 Minimal Installer (Reversible, No Overwrite, No LUKS required)
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="${1:-mid-32gb}"
 
@@ -47,8 +47,9 @@ fi
 echo "[3/7] Validando manifesto Compose..."
 docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" config >/dev/null
 
-echo "[4/7] Construindo imagens AegisBox v2.1.3..."
+echo "[4/7] Construindo imagens AegisBox e pré-carregando auxiliar de backup offline..."
 docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" build
+docker pull debian:bookworm-slim || echo "AVISO: não foi possível pré-carregar debian:bookworm-slim; faça 'docker pull debian:bookworm-slim' antes de ativar o firewall offline." >&2
 
 echo "[5/7] Aplicando migrations PostgreSQL (002-006) e papéis runtime..."
 docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" up -d vectordb
@@ -63,7 +64,7 @@ if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
   if systemctl list-unit-files containerd.service >/dev/null 2>&1; then
     systemctl enable containerd.service >/dev/null 2>&1 || true
   fi
-  for unit in aegisbox.service aegisbox-watchdog.service aegisbox-backup.service aegisbox-security-scan.service; do
+  for unit in aegisbox.service aegisbox-firewall.service aegisbox-watchdog.service aegisbox-backup.service aegisbox-security-scan.service; do
     sed -e "s|/opt/aegisbox/linux-edition|${ROOT_DIR}|g" \
         -e "s|/usr/bin/docker|${DOCKER_BIN}|g" \
         "${ROOT_DIR}/systemd/${unit}" > "/etc/systemd/system/${unit}"
@@ -89,4 +90,4 @@ fi
 echo "Instalação Linux v2.1.3 concluída com proxy HTTPS (Caddy) integrado na porta 443 e arranque automático ativado."
 echo "NOTA HARDWARE: Na BIOS/UEFI do servidor/Micro-PC, ative 'Restore on AC Power Loss -> Power On' para religar automaticamente após falta de energia."
 echo "Para expor na rede local por hostname/IP, ajuste AEGISBOX_SITE_ADDRESS, DOMAIN_CLIENT, DOMAIN_SERVER e TTD_ALLOWED_ORIGINS em ${ROOT_DIR}/.env."
-echo "Para instalar os modelos locais (amalia-9b padrão PT-PT/jurídico, Mistral e bge-m3:567m), execute: ${ROOT_DIR}/scripts/install-eu-models.sh --profile=${PROFILE}"
+echo "Para instalar os modelos locais da edição PT (amalia-9b padrão Q5_K_M em 32 GB e bge-m3:567m), execute: ${ROOT_DIR}/scripts/install-eu-models.sh --edition=pt --profile=${PROFILE}"

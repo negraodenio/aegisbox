@@ -1,0 +1,17 @@
+# Optional iGPU offload overlay for AMD/Intel integrated GPUs (Vulkan / DRI).
+# Usage:
+#   docker compose -p aegisbox -f compose.linux.yaml -f compose.igpu.yaml up -d
+# Verify after model load:
+#   docker compose -p aegisbox exec ollama ollama ps   # must NOT show "100% CPU"
+
+services:
+  ollama:
+    environment:
+      OLLAMA_VULKAN: "1"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: ${OLLAMA_KV_CACHE_TYPE:-q8_0}
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - render

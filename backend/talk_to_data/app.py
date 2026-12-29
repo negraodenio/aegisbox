@@ -28,6 +28,21 @@ from .aegisbox.compliance import (
 )
 from .aegisbox.correlation import run_correlation
 from .aegisbox.db import SecurityRepository, utcnow_iso
+from .aegisbox.mfa import (
+    build_otpauth_uri,
+    generate_recovery_codes,
+    generate_totp_secret,
+    normalize_mfa_policy,
+    validate_mfa_policy_update,
+    verify_totp_code,
+)
+from .aegisbox.usage_report import build_aggregated_usage_report
+from .aegisbox.vault import (
+    BACKUP_WINDOW_LIMITATION_NOTE,
+    build_erasure_certificate_pdf,
+    build_transparency_report,
+    scan_local_pii,
+)
 from .aegisbox.scanners import (
     SCANNER_CATALOG_META,
     detect_scanner_status,
@@ -43,6 +58,7 @@ from .auth import Auth, COOKIE
 from .catalog import Catalog, public_document
 from .config import Settings
 from .control_center import ControlCenterService
+from .editions import EditionModelViolationError, enforce_edition_chat_model
 from .knowledge.adaptive_eval import default_benchmark_corpus, run_reproducible_benchmark
 from .knowledge.adaptive_ingestion import AdaptiveIngestionEngine, AdaptiveIngestionPausedError
 from .knowledge.chunking import load_document_pages
@@ -50,8 +66,10 @@ from .knowledge.doc_intel import (
     HUMAN_DECISIONS,
     analyze_catalog_document,
     analyze_document_content,
+    apply_accepted_corrections,
     build_validation_report_markdown,
     compare_catalog_documents,
+    compute_clause_diffs,
     extract_document_xray,
 )
 from .knowledge.doc_studio import (
@@ -59,7 +77,9 @@ from .knowledge.doc_studio import (
     build_validation_redline_docx_bytes,
     extract_docx_placeholders,
     fill_docx_template_bytes,
+    find_unfilled_placeholders,
     generate_document_draft,
+    get_clause_versions,
     list_studio_catalog,
     markdown_to_docx_bytes,
     markdown_to_pdf_bytes,
@@ -97,6 +117,7 @@ class BodyLimitMiddleware:
             (path in ("/api/documents/generate", "/api/documents/export-docx", "/api/documents/export-pdf") and method == "POST")
             or (re.fullmatch(r"/api/documents/[a-fA-F0-9]{32}/content", path) and method == "PUT")
             or (re.fullmatch(r"/api/documents/[a-fA-F0-9]{32}/fill-template", path) and method == "POST")
+            or (re.fullmatch(r"/api/offboarding/[a-fA-F0-9]{24}/export-zip", path) and method == "POST")
         ):
             limit = 512 * 1024
         else:
@@ -396,14 +417,129 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
     async def unexpected_error(request, exc):
         return JSONResponse({"detail": "Erro interno. Tente novamente; nenhum detalhe confidencial é apresentado."}, 500)
 
-    def me_result(user):
+    def _user_groups(user_id: str | None, tid: str) -> set[str]:
+        if not user_id or not hasattr(application.state.catalog, "user_group_ids"):
+            return set()
+        return application.state.catalog.user_group_ids(user_id, tenant_id=tid)
+
+    def _audit_vault_denied(document_id: str, *, actor_id: str, is_admin: bool, tid: str) -> None:
+        if read_only_mode:
+            return
+        try:
+            application.state.repo.append_audit(
+                source="vault",
+                category="vault_privacy",
+                action="vault_access_denied",
+                resource=str(document_id),
+                actor_id=str(actor_id),
+                result="denied",
+                correlation_id="vlt-" + uuid.uuid4().hex[:12],
+                metadata={"actor_is_admin": bool(is_admin), "vault_protected": True},
+                tenant_id=tid,
+            )
+        except Exception:
+            pass
+
+    def _can_access_doc(catalog, row, *, user_id: str, tid: str, is_admin: bool = False) -> bool:
+        if not row:
+            return False
+        groups = _user_groups(user_id, tid)
+        allowed = catalog.can_access(row, user_id=user_id, user_group_ids=groups)
+        if not allowed and (row.get("scope") or "corporate") == "personal":
+            _audit_vault_denied(str(row.get("id") or ""), actor_id=user_id, is_admin=is_admin, tid=tid)
+        return allowed
+
+    async def _invalidate_document_indexes(row: dict, tid: str) -> None:
+        """Invalidate stale chunks in BOTH indexes (pgvector + adaptive ingestion/graph) before re-indexing."""
+        doc_id = str(row["id"])
+        if (row.get("scope") or "corporate") != "reference":
+            try:
+                await application.state.upstream.cleanup(doc_id, tenant_id=tid)
+            except Exception:
+                pass
+        if getattr(application.state, "knowledge_repo", None) is not None:
+            try:
+                application.state.knowledge_repo.deactivate_document_chunks(tid, doc_id)
+            except Exception:
+                pass
+
+    async def _purge_document_everywhere(row: dict, *, actor_id: str, tid: str) -> None:
+        doc_id = str(row["id"])
+        if (row.get("scope") or "corporate") != "reference":
+            try:
+                await application.state.upstream.cleanup(doc_id, tenant_id=tid)
+            except Exception:
+                pass
+        if getattr(application.state, "knowledge_repo", None) is not None:
+            try:
+                application.state.knowledge_repo.purge_document_knowledge(tid, doc_id)
+            except Exception:
+                pass
+        if hasattr(application.state.catalog, "purge_document_versions_dir"):
+            try:
+                application.state.catalog.purge_document_versions_dir(doc_id, tenant_id=tid)
+            except Exception:
+                pass
+        try:
+            application.state.catalog.path(row, tenant_id=tid).unlink(missing_ok=True)
+        except OSError:
+            pass
+        application.state.catalog.remove(doc_id, actor_id, tenant_id=tid)
+
+    def _get_mfa_policy(tid: str) -> dict:
+        try:
+            raw = application.state.repo.get_config("mfa_policy", default={}, tenant_id=tid)
+        except Exception:
+            raw = {}
+        return normalize_mfa_policy(raw)
+
+    def _user_mfa_state(user: dict, tid: str) -> dict:
+        policy = _get_mfa_policy(tid)
+        is_adm = application.state.auth.can_manage(user)
+        required = True if is_adm else bool(policy["users_mfa_required"])
+        lc_2fa = user.get("two_factor_enabled")
+        local_rec = {}
+        try:
+            raw_rec = application.state.repo.get_config(f"mfa_user:{user['id']}", default={}, tenant_id=tid)
+            if isinstance(raw_rec, dict):
+                local_rec = raw_rec
+        except Exception:
+            local_rec = {}
+        enabled = bool(lc_2fa is True or local_rec.get("enabled") is True)
+        enforced = bool(
+            (is_adm and (settings.enforce_admin_mfa or lc_2fa is False))
+            or (not is_adm and policy["users_mfa_required"])
+        )
         return {
+            "required": required,
+            "enabled": enabled,
+            "enforced": enforced,
+            "pending_setup": bool(local_rec.get("pending_secret") and not local_rec.get("enabled")),
+            "admin_mfa_required": True,
+            "users_mfa_required": bool(policy["users_mfa_required"]),
+            "source": "librechat_2fa" if lc_2fa is True else ("local_totp" if local_rec.get("enabled") else "none"),
+        }
+
+    def _enforce_mfa(user: dict, tid: str) -> None:
+        state = _user_mfa_state(user, tid)
+        if state["required"] and state["enforced"] and not state["enabled"]:
+            raise HTTPException(
+                403,
+                "MFA/TOTP obrigatório: ative a autenticação de dois fatores em Utilizadores & Acessos / Definições antes de continuar.",
+                headers={"X-AegisBox-MFA-Required": "true"},
+            )
+
+    def me_result(user, tid: str | None = None):
+        out = {
             "user": user,
             "can_manage": application.state.auth.can_manage(user),
             "can_upload_personal": True,
             "company_name": "Documentos da empresa",
             "chat_url": settings.librechat_public_url,
         }
+        if tid:
+            out["mfa"] = _user_mfa_state(user, tid)
+        return out
 
     @application.get("/health")
     async def health():
@@ -411,13 +547,16 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         return JSONResponse({"status": "ok" if ready else "starting", "ready": ready, "scope": "single-company"}, 200 if ready else 503)
 
     async def require_workspace_user(request: Request):
-        return await application.state.auth.authenticate(request)
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        _enforce_mfa(user, tid)
+        return user
 
     def _can_view_doc_intel_record(catalog, tid: str, document_id: str | None, user_id: str) -> bool:
         if not document_id or str(document_id).startswith("adhoc-"):
             return True
         row = catalog.get(str(document_id), tenant_id=tid)
-        return bool(row and catalog.can_access(row, user_id=user_id))
+        return _can_access_doc(catalog, row, user_id=user_id, tid=tid)
 
     def resolve_verified_tenant(request: Request, user: dict, body: dict | None = None) -> str:
         return TenantResolver.verify_request_tenant(
@@ -427,6 +566,594 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             body,
             security_repo=application.state.repo,
         ).tenant_id
+
+    @application.get("/api/auth/mfa/status")
+    async def mfa_status(request: Request):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        return _user_mfa_state(user, tid)
+
+    @application.post("/api/auth/mfa/enroll")
+    async def mfa_enroll(request: Request):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        policy = _get_mfa_policy(tid)
+        secret = generate_totp_secret()
+        account = str(user.get("email") or user.get("name") or user["id"])
+        uri = build_otpauth_uri(secret, account, issuer=policy["totp_issuer"])
+        existing = application.state.repo.get_config(f"mfa_user:{user['id']}", default={}, tenant_id=tid) or {}
+        if not isinstance(existing, dict):
+            existing = {}
+        existing.update({"pending_secret": secret, "pending_at": utcnow_iso(), "enabled": bool(existing.get("enabled", False))})
+        application.state.repo.set_config(f"mfa_user:{user['id']}", existing, updated_by=user["id"], tenant_id=tid)
+        return {
+            "secret": secret,
+            "otpauth_uri": uri,
+            "issuer": policy["totp_issuer"],
+            "account": account,
+        }
+
+    @application.post("/api/auth/mfa/verify")
+    async def mfa_verify(request: Request):
+        user = await application.state.auth.authenticate(request)
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        code = str(data.get("code") or "").strip()
+        rec = application.state.repo.get_config(f"mfa_user:{user['id']}", default={}, tenant_id=tid) or {}
+        if not isinstance(rec, dict) or not (rec.get("pending_secret") or rec.get("secret")):
+            raise HTTPException(400, "Inicie primeiro a configuração TOTP (/api/auth/mfa/enroll).")
+        secret = str(rec.get("pending_secret") or rec.get("secret"))
+        if not verify_totp_code(secret, code):
+            raise HTTPException(400, "Código TOTP inválido ou expirado.")
+        plain_codes, code_hashes = generate_recovery_codes(8)
+        saved = {
+            "enabled": True,
+            "secret": secret,
+            "enabled_at": utcnow_iso(),
+            "recovery_code_hashes": code_hashes,
+        }
+        application.state.repo.set_config(f"mfa_user:{user['id']}", saved, updated_by=user["id"], tenant_id=tid)
+        application.state.repo.append_audit(
+            source="auth",
+            category="mfa",
+            action="mfa_totp_enabled",
+            resource=user["id"],
+            actor_id=user["id"],
+            result="success",
+            correlation_id="mfa-" + uuid.uuid4().hex[:12],
+            metadata={"method": "totp_rfc6238"},
+            tenant_id=tid,
+        )
+        return {
+            "ok": True,
+            "mfa": _user_mfa_state(user, tid),
+            "recovery_codes": plain_codes,
+        }
+
+    @application.get("/api/auth/mfa/policy")
+    async def mfa_get_policy(request: Request):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        return _get_mfa_policy(tid)
+
+    @application.patch("/api/auth/mfa/policy")
+    async def mfa_update_policy(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem alterar a política MFA.")
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        try:
+            updated = validate_mfa_policy_update(data)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        application.state.repo.set_config("mfa_policy", updated, updated_by=user["id"], tenant_id=tid)
+        application.state.repo.append_audit(
+            source="auth",
+            category="policy_change",
+            action="mfa_policy_updated",
+            resource="mfa_policy",
+            actor_id=user["id"],
+            result="success",
+            correlation_id="mfap-" + uuid.uuid4().hex[:12],
+            metadata={"users_mfa_required": updated["users_mfa_required"]},
+            tenant_id=tid,
+        )
+        return updated
+
+    @application.get("/api/control-center/usage-report")
+    async def control_center_usage_report(request: Request, days: int = 30):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem consultar o relatório agregado de utilização.")
+        tid = resolve_verified_tenant(request, user)
+        try:
+            return build_aggregated_usage_report(
+                application.state.repo,
+                application.state.catalog,
+                tid,
+                days=int(days),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @application.get("/api/groups")
+    async def groups_list(request: Request):
+        user = await require_workspace_user(request)
+        tid = resolve_verified_tenant(request, user)
+        all_groups = application.state.catalog.list_groups(tenant_id=tid)
+        if application.state.auth.can_manage(user):
+            return {"groups": all_groups}
+        return {"groups": [g for g in all_groups if user["id"] in (g.get("member_user_ids") or [])]}
+
+    @application.post("/api/groups")
+    async def groups_create(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem criar grupos.")
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        try:
+            grp = application.state.catalog.create_group(
+                data.get("name") or "",
+                data.get("description") or "",
+                actor_id=user["id"],
+                tenant_id=tid,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        application.state.repo.append_audit(
+            source="access_control",
+            category="group_management",
+            action="group_created",
+            resource=grp["id"],
+            actor_id=user["id"],
+            result="success",
+            correlation_id="grp-" + uuid.uuid4().hex[:12],
+            metadata={"group_name": grp["name"]},
+            tenant_id=tid,
+        )
+        return JSONResponse({"group": grp}, status_code=201)
+
+    @application.delete("/api/groups/{group_id}")
+    async def groups_delete(group_id: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem eliminar grupos.")
+        tid = resolve_verified_tenant(request, user)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        try:
+            removed = application.state.catalog.delete_group(group_id, tenant_id=tid)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if not removed:
+            raise HTTPException(404, "Grupo não encontrado.")
+        application.state.repo.append_audit(
+            source="access_control",
+            category="group_management",
+            action="group_deleted",
+            resource=group_id,
+            actor_id=user["id"],
+            result="success",
+            correlation_id="grpd-" + uuid.uuid4().hex[:12],
+            metadata={},
+            tenant_id=tid,
+        )
+        return {"ok": True, "id": group_id}
+
+    @application.post("/api/groups/{group_id}/members")
+    async def groups_add_member(group_id: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem gerir membros de grupos.")
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        member_id = str(data.get("user_id") or "").strip()
+        if not re.fullmatch(r"[a-fA-F0-9]{24}", member_id):
+            raise HTTPException(400, "Identificador de utilizador inválido.")
+        try:
+            grp = application.state.catalog.add_group_member(
+                group_id, member_id, actor_id=user["id"], tenant_id=tid
+            )
+        except KeyError:
+            raise HTTPException(404, "Grupo não encontrado.") from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        application.state.repo.append_audit(
+            source="access_control",
+            category="group_management",
+            action="group_member_added",
+            resource=group_id,
+            actor_id=user["id"],
+            result="success",
+            correlation_id="grpm-" + uuid.uuid4().hex[:12],
+            metadata={"member_user_id": member_id},
+            tenant_id=tid,
+        )
+        return {"group": grp}
+
+    @application.delete("/api/groups/{group_id}/members/{member_user_id}")
+    async def groups_remove_member(group_id: str, member_user_id: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem gerir membros de grupos.")
+        tid = resolve_verified_tenant(request, user)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        removed = application.state.catalog.remove_group_member(group_id, member_user_id, tenant_id=tid)
+        if not removed:
+            raise HTTPException(404, "Membro não encontrado neste grupo.")
+        application.state.repo.append_audit(
+            source="access_control",
+            category="group_management",
+            action="group_member_removed",
+            resource=group_id,
+            actor_id=user["id"],
+            result="success",
+            correlation_id="grpr-" + uuid.uuid4().hex[:12],
+            metadata={"member_user_id": member_user_id},
+            tenant_id=tid,
+        )
+        return {"ok": True, "group_id": group_id, "user_id": member_user_id}
+
+    # ── Employee Personal Vault Transparency, Deposit & Guided Offboarding ──
+
+    @application.get("/api/vault/transparency")
+    async def vault_transparency(request: Request):
+        user = await require_workspace_user(request)
+        tid = resolve_verified_tenant(request, user)
+        catalog = application.state.catalog
+        personal_docs = catalog.list_personal_documents_for_owner(user["id"], tenant_id=tid)
+        deposited_count = catalog.count_corporate_deposited_by(user["id"], tenant_id=tid)
+        user_gids = _user_groups(user["id"], tid)
+        my_groups = [g for g in catalog.list_groups(tenant_id=tid) if g["id"] in user_gids]
+        return build_transparency_report(
+            user=user,
+            groups=my_groups,
+            personal_count=len(personal_docs),
+            deposited_count=deposited_count,
+        )
+
+    @application.post("/api/documents/{identifier}/deposit-preview")
+    async def documents_deposit_preview(identifier: str, request: Request):
+        user = await require_workspace_user(request)
+        tid = resolve_verified_tenant(request, user)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row:
+            raise HTTPException(404, "Documento não encontrado.")
+        if (row.get("scope") or "corporate") != "personal":
+            raise HTTPException(400, "Apenas documentos do seu Cofre Pessoal podem ser depositados na memória corporativa.")
+        if not _can_access_doc(catalog, row, user_id=user["id"], tid=tid, is_admin=application.state.auth.can_manage(user)):
+            raise HTTPException(404, "Documento não encontrado.")
+        file_path = catalog.path(row, tenant_id=tid)
+        if not file_path or not file_path.is_file():
+            raise HTTPException(404, "Ficheiro em disco ausente.")
+        raw_bytes = file_path.read_bytes()
+        real_sha = hashlib.sha256(raw_bytes).hexdigest()
+        ext = str(row.get("extension") or "").lower()
+        if ext in (".md", ".txt"):
+            text = raw_bytes.decode("utf-8", errors="replace")
+        else:
+            pages = load_document_pages(file_path, ext)
+            text = "\n\n".join(t for _, t in pages if t.strip())
+        pii_scan = scan_local_pii(text)
+        all_groups = catalog.list_groups(tenant_id=tid)
+        if application.state.auth.can_manage(user):
+            avail_groups = all_groups
+        else:
+            avail_groups = [g for g in all_groups if user["id"] in (g.get("member_user_ids") or [])]
+        return {
+            "document_id": identifier,
+            "name": row["name"],
+            "content_sha256": real_sha,
+            "preview_excerpt": text[:800],
+            "pii_scan": pii_scan,
+            "available_groups": [{"id": g["id"], "name": g["name"]} for g in avail_groups],
+            "requires_explicit_confirmation": True,
+        }
+
+    @application.post("/api/documents/{identifier}/deposit")
+    async def documents_deposit_to_memory(identifier: str, request: Request):
+        user = await require_workspace_user(request)
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row:
+            raise HTTPException(404, "Documento não encontrado.")
+        if (row.get("scope") or "corporate") != "personal":
+            raise HTTPException(400, "Apenas documentos do seu Cofre Pessoal podem ser depositados na memória corporativa.")
+        if not _can_access_doc(catalog, row, user_id=user["id"], tid=tid, is_admin=application.state.auth.can_manage(user)):
+            raise HTTPException(404, "Documento não encontrado.")
+        if data.get("confirmed") is not True:
+            raise HTTPException(400, "Confirmação explícita obrigatória para depositar na memória corporativa.")
+        raw_gid = data.get("group_id")
+        target_gid = str(raw_gid).strip() if isinstance(raw_gid, str) and raw_gid.strip() else None
+        if target_gid is not None:
+            grp = catalog.get_group(target_gid, tenant_id=tid)
+            if not grp:
+                raise HTTPException(400, "Grupo indicado não existe neste ambiente.")
+            if not application.state.auth.can_manage(user) and user["id"] not in (grp.get("member_user_ids") or []):
+                raise HTTPException(403, "Não pertence ao grupo selecionado.")
+        file_path = catalog.path(row, tenant_id=tid)
+        if not file_path or not file_path.is_file():
+            raise HTTPException(404, "Ficheiro em disco ausente.")
+        raw_bytes = file_path.read_bytes()
+        real_sha = hashlib.sha256(raw_bytes).hexdigest()
+        ext = str(row.get("extension") or ".txt").lower()
+        if ext in (".md", ".txt"):
+            text = raw_bytes.decode("utf-8", errors="replace")
+        else:
+            pages = load_document_pages(file_path, ext)
+            text = "\n\n".join(t for _, t in pages if t.strip())
+        pii_scan = scan_local_pii(text)
+        remove_from_vault = bool(data.get("remove_from_vault", False))
+        deposited_at = utcnow_iso()
+
+        new_id = uuid.uuid4().hex
+        stored_digest = (
+            real_sha
+            if not catalog.by_hash(real_sha, tenant_id=tid)
+            else hashlib.sha256(f"deposit:{new_id}:{real_sha}".encode("utf-8")).hexdigest()
+        )
+        dest_path = catalog.path({"id": new_id, "namespace": tid, "extension": ext}, tenant_id=tid)
+        tmp_path = dest_path.with_suffix(".part")
+        try:
+            with tmp_path.open("xb") as fh:
+                fh.write(raw_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, dest_path)
+            catalog.insert(new_id, row["name"], ext, len(raw_bytes), stored_digest, user["id"], tenant_id=tid)
+            catalog.set_document_scope(
+                new_id,
+                scope="corporate",
+                owner_user_id=None,
+                group_id=target_gid,
+                deposited_by=user["id"],
+                deposited_at=deposited_at,
+                deposited_source_sha256=real_sha,
+                tenant_id=tid,
+            )
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise HTTPException(500, "Não foi possível depositar o documento na memória corporativa.") from None
+
+        if remove_from_vault:
+            await _purge_document_everywhere(row, actor_id=user["id"], tid=tid)
+
+        application.state.worker.wake.set()
+        application.state.repo.append_audit(
+            source="vault",
+            category="vault_deposit",
+            action="vault_deposited_to_corporate",
+            resource=new_id,
+            actor_id=user["id"],
+            result="success",
+            correlation_id="dep-" + uuid.uuid4().hex[:12],
+            metadata={
+                "source_document_id": identifier,
+                "corporate_document_id": new_id,
+                "deposited_by": user["id"],
+                "deposited_at": deposited_at,
+                "source_sha256": real_sha,
+                "group_id": target_gid,
+                "pii_matches": pii_scan["total_matches"],
+                "removed_from_vault": remove_from_vault,
+            },
+            tenant_id=tid,
+        )
+        corp_row = catalog.get(new_id, tenant_id=tid)
+        return JSONResponse(
+            {
+                "corporate_document": public_document(corp_row, viewer_user_id=user["id"]),
+                "source_sha256": real_sha,
+                "deposited_by": user["id"],
+                "deposited_at": deposited_at,
+                "pii_scan": pii_scan,
+                "removed_from_vault": remove_from_vault,
+            },
+            status_code=201,
+        )
+
+    @application.post("/api/offboarding/{target_user_id}/export-zip")
+    async def offboarding_export_zip(target_user_id: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem executar o offboarding.")
+        if not re.fullmatch(r"[a-fA-F0-9]{24}", target_user_id):
+            raise HTTPException(400, "Identificador de utilizador inválido.")
+        if target_user_id == user["id"]:
+            raise HTTPException(409, "Não pode executar offboarding sobre a sua própria conta ativa.")
+        raw_body = await request.body()
+        data = await json_body(request) if raw_body.strip() else {}
+        tid = resolve_verified_tenant(request, user, data)
+        catalog = application.state.catalog
+        personal_docs = catalog.list_personal_documents_for_owner(target_user_id, tenant_id=tid)
+        conversations = data.get("conversations") if isinstance(data.get("conversations"), list) else []
+
+        import zipfile as _zf
+
+        buf = BytesIO()
+        doc_manifest: list[dict] = []
+        with _zf.ZipFile(buf, "w", compression=_zf.ZIP_DEFLATED) as zf:
+            for idx, drow in enumerate(personal_docs, 1):
+                fpath = catalog.path(drow, tenant_id=tid)
+                if not fpath or not fpath.is_file():
+                    continue
+                content = fpath.read_bytes()
+                safe_nm = re.sub(r"[^A-Za-z0-9._\-]+", "_", str(drow["name"]))[:80] or f"doc_{idx}"
+                arcname = f"documentos/{idx:03d}_{safe_nm}"
+                zf.writestr(arcname, content)
+                doc_manifest.append({
+                    "id": drow["id"],
+                    "name": drow["name"],
+                    "archive_path": arcname,
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                    "size": len(content),
+                })
+            conv_bytes = json.dumps(
+                {"user_id": target_user_id, "exported_at": utcnow_iso(), "conversations": conversations},
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+            zf.writestr("conversas/conversations.json", conv_bytes)
+            manifest_bytes = json.dumps(
+                {
+                    "target_user_id": target_user_id,
+                    "exported_at": utcnow_iso(),
+                    "executed_by": user["id"],
+                    "documents_count": len(doc_manifest),
+                    "conversations_count": len(conversations),
+                    "documents": doc_manifest,
+                    "format": "open_formats_zip",
+                },
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+            zf.writestr("manifest.json", manifest_bytes)
+            zf.writestr("README_EXPORT.txt", f"Exportação do Cofre Pessoal AegisBox\n\n{BACKUP_WINDOW_LIMITATION_NOTE}\n".encode("utf-8"))
+
+        zip_bytes = buf.getvalue()
+        zip_sha = hashlib.sha256(zip_bytes).hexdigest()
+        if not read_only_mode:
+            application.state.repo.set_config(
+                f"offboarding_export:{target_user_id}",
+                {
+                    "export_zip_sha256": zip_sha,
+                    "exported_at": utcnow_iso(),
+                    "executed_by": user["id"],
+                    "docs_count": len(doc_manifest),
+                    "conversations_count": len(conversations),
+                },
+                updated_by=user["id"],
+                tenant_id=tid,
+            )
+            application.state.repo.append_audit(
+                source="offboarding",
+                category="vault_offboarding",
+                action="vault_offboarding_exported",
+                resource=target_user_id,
+                actor_id=user["id"],
+                result="success",
+                correlation_id="exp-" + uuid.uuid4().hex[:12],
+                metadata={"docs_count": len(doc_manifest), "conversations_count": len(conversations), "export_zip_sha256": zip_sha},
+                tenant_id=tid,
+            )
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="cofre_export_{target_user_id[-8:]}.zip"',
+                "X-AegisBox-Export-SHA256": zip_sha,
+            },
+        )
+
+    @application.post("/api/offboarding/{target_user_id}/erase")
+    async def offboarding_erase_vault(target_user_id: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem executar o offboarding.")
+        if not re.fullmatch(r"[a-fA-F0-9]{24}", target_user_id):
+            raise HTTPException(400, "Identificador de utilizador inválido.")
+        if target_user_id == user["id"]:
+            raise HTTPException(409, "Não pode eliminar o seu próprio cofre por offboarding.")
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        if data.get("confirmed") is not True:
+            raise HTTPException(400, "Confirmação explícita obrigatória para eliminar o cofre pessoal.")
+
+        catalog = application.state.catalog
+        personal_docs = catalog.list_personal_documents_for_owner(target_user_id, tenant_id=tid)
+        deleted_ids: list[str] = []
+        for drow in personal_docs:
+            await _purge_document_everywhere(drow, actor_id=user["id"], tid=tid)
+            deleted_ids.append(str(drow["id"]))
+
+        export_meta = application.state.repo.get_config(f"offboarding_export:{target_user_id}", default={}, tenant_id=tid) or {}
+        zip_sha = export_meta.get("export_zip_sha256")
+        convs_del = int(data.get("deleted_conversations_count") or export_meta.get("conversations_count") or 0)
+        corp_preserved = catalog.count_corporate_deposited_by(target_user_id, tenant_id=tid)
+        erased_at = utcnow_iso()
+        cert_id = "cert-offb-" + uuid.uuid4().hex[:12]
+        cert_payload = f"{cert_id}|{target_user_id}|{erased_at}|{user['id']}|{zip_sha or ''}|{len(deleted_ids)}|{convs_del}|{corp_preserved}"
+        cert_sha = hashlib.sha256(cert_payload.encode("utf-8")).hexdigest()
+
+        catalog.record_erasure_tombstone(
+            target_user_id,
+            certificate_id=cert_id,
+            erased_at=erased_at,
+            executed_by=user["id"],
+            export_zip_sha256=zip_sha,
+            deleted_doc_ids=deleted_ids,
+            tenant_id=tid,
+        )
+        cert = {
+            "certificate_id": cert_id,
+            "target_user_id": target_user_id,
+            "erased_at": erased_at,
+            "executed_by": user["id"],
+            "export_zip_sha256": zip_sha,
+            "deleted_documents_count": len(deleted_ids),
+            "deleted_conversations_count": convs_del,
+            "corporate_preserved_count": corp_preserved,
+            "certificate_sha256": cert_sha,
+            "certificate_pdf_url": f"/offboarding/certificates/{cert_id}/pdf",
+            "backup_window_note": BACKUP_WINDOW_LIMITATION_NOTE,
+        }
+        application.state.repo.set_config(f"offboarding_cert:{cert_id}", cert, updated_by=user["id"], tenant_id=tid)
+        application.state.repo.append_audit(
+            source="offboarding",
+            category="vault_offboarding",
+            action="vault_offboarding_erased",
+            resource=cert_id,
+            actor_id=user["id"],
+            result="success",
+            correlation_id="ers-" + uuid.uuid4().hex[:12],
+            metadata={
+                "target_user_id": target_user_id,
+                "deleted_documents_count": len(deleted_ids),
+                "deleted_conversations_count": convs_del,
+                "corporate_preserved_count": corp_preserved,
+                "certificate_sha256": cert_sha,
+            },
+            tenant_id=tid,
+        )
+        return cert
+
+    @application.get("/api/offboarding/certificates/{certificate_id}/pdf")
+    async def offboarding_certificate_pdf(certificate_id: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem descarregar certificados de offboarding.")
+        if not re.fullmatch(r"cert-offb-[a-fA-F0-9]{12}", certificate_id):
+            raise HTTPException(400, "Identificador de certificado inválido.")
+        tid = resolve_verified_tenant(request, user)
+        cert = application.state.repo.get_config(f"offboarding_cert:{certificate_id}", default=None, tenant_id=tid)
+        if not isinstance(cert, dict):
+            raise HTTPException(404, "Certificado de apagamento não encontrado.")
+        pdf_bytes = build_erasure_certificate_pdf(cert)
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{certificate_id}.pdf"'},
+        )
 
     @application.get("/api/control-center")
     async def control_center_snapshot(request: Request):
@@ -501,6 +1228,15 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         installed_chat = {m["name"] for m in models_info["llm_models"]}
         if model_name not in installed_chat:
             raise HTTPException(400, f"Modelo '{model_name}' não está instalado para chat no Ollama.")
+        try:
+            enforce_edition_chat_model(
+                model_name,
+                edition=getattr(settings, "edition", "pt"),
+                allow_eurollm=bool(getattr(settings, "enable_eurollm", False)),
+                strict=bool(getattr(settings, "strict_edition_models", False)),
+            )
+        except EditionModelViolationError as exc:
+            raise HTTPException(400, str(exc)) from None
         application.state.upstream.chat_model_override = model_name
         application.state.repo.set_config("active_chat_model", model_name, user["id"], tenant_id=tid)
         cid = "mod-" + uuid.uuid4().hex[:12]
@@ -874,11 +1610,35 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             "domains_available": list(DOMAIN_PROFILES.keys()),
         }
 
+    def _visible_doc_ids(user: dict, tid: str, *, document_id: str | None = None, group_id: str | None = None) -> set[str]:
+        rows = application.state.catalog.list_visible(
+            tenant_id=tid,
+            user_id=user["id"],
+            scope_filter="all",
+            user_group_ids=_user_groups(user["id"], tid),
+        )
+        clean_gid = (group_id or "").strip() or None
+        clean_did = (document_id or "").strip() or None
+        if clean_gid is not None:
+            if clean_gid == "__unassigned__":
+                rows = [r for r in rows if not r.get("group_id")]
+            else:
+                rows = [r for r in rows if str(r.get("group_id") or "") == clean_gid]
+        allowed = {str(r["id"]) for r in rows}
+        if clean_did is not None:
+            return {clean_did} if clean_did in allowed else set()
+        return allowed
+
     @application.get("/api/knowledge/statistics")
-    async def knowledge_statistics(request: Request):
+    async def knowledge_statistics(request: Request, document_id: str | None = None, group_id: str | None = None):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
-        return application.state.control_center.collect_knowledge_graph(tid)
+        return application.state.control_center.collect_knowledge_graph(
+            tid,
+            viewer_user_id=user["id"],
+            document_id=document_id,
+            group_id=group_id,
+        )
 
     @application.get("/api/knowledge/entities")
     async def knowledge_list_entities(
@@ -887,45 +1647,93 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         domain: str | None = None,
         validation_status: str | None = None,
         q: str | None = None,
+        document_id: str | None = None,
+        group_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
-        items, total = application.state.knowledge_repo.list_entities(
-            tid, entity_type=entity_type, domain=domain, validation_status=validation_status, query=q, limit=limit, offset=offset
+        allowed_ids = _visible_doc_ids(user, tid, document_id=document_id, group_id=group_id)
+        if not allowed_ids:
+            return {"entities": [], "total_count": 0, "limit": limit, "offset": offset}
+        items, _ = application.state.knowledge_repo.list_entities(
+            tid, entity_type=entity_type, domain=domain, validation_status=validation_status, query=q, limit=200, offset=0
         )
-        return {"entities": [public_kg_row(i) for i in items], "total_count": total, "limit": limit, "offset": offset}
+        ent_docs = application.state.knowledge_repo.list_entity_document_ids(tid, [i["id"] for i in items])
+        visible_items = []
+        for i in items:
+            matched = sorted(ent_docs.get(str(i["id"]), set()) & allowed_ids)
+            if matched:
+                row = public_kg_row(i)
+                row["document_ids"] = matched
+                visible_items.append(row)
+        total = len(visible_items)
+        page = visible_items[max(0, offset):max(0, offset) + max(1, min(limit, 200))]
+        return {"entities": page, "total_count": total, "limit": limit, "offset": offset}
 
     @application.post("/api/knowledge/entities/search")
     async def knowledge_search_entities(request: Request):
         user = await application.state.auth.authenticate(request)
         data = await json_body(request)
         tid = resolve_verified_tenant(request, user, data)
-        items, total = application.state.knowledge_repo.list_entities(
+        allowed_ids = _visible_doc_ids(
+            user,
+            tid,
+            document_id=data.get("document_id"),
+            group_id=data.get("group_id"),
+        )
+        if not allowed_ids:
+            return {"entities": [], "total_count": 0}
+        lim = int(data.get("limit") or 50)
+        off = int(data.get("offset") or 0)
+        items, _ = application.state.knowledge_repo.list_entities(
             tid,
             entity_type=data.get("entity_type"),
             domain=data.get("domain"),
             validation_status=data.get("validation_status"),
             query=data.get("query"),
-            limit=int(data.get("limit") or 50),
-            offset=int(data.get("offset") or 0),
+            limit=200,
+            offset=0,
         )
-        return {"entities": [public_kg_row(i) for i in items], "total_count": total}
+        ent_docs = application.state.knowledge_repo.list_entity_document_ids(tid, [i["id"] for i in items])
+        visible_items = []
+        for i in items:
+            matched = sorted(ent_docs.get(str(i["id"]), set()) & allowed_ids)
+            if matched:
+                row = public_kg_row(i)
+                row["document_ids"] = matched
+                visible_items.append(row)
+        return {"entities": visible_items[max(0, off):max(0, off) + max(1, min(lim, 200))], "total_count": len(visible_items)}
 
     @application.get("/api/knowledge/entities/{entity_id}")
     async def knowledge_get_entity(entity_id: str, request: Request):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
+        allowed_ids = _visible_doc_ids(user, tid)
+        ent_docs = application.state.knowledge_repo.list_entity_document_ids(tid, [entity_id])
+        if not (ent_docs.get(entity_id, set()) & allowed_ids):
+            raise HTTPException(404, "Entidade não encontrada neste tenant.")
         ent = application.state.knowledge_repo.get_entity(tid, entity_id)
         if not ent:
             raise HTTPException(404, "Entidade não encontrada neste tenant.")
-        facts = application.state.knowledge_repo.list_facts_for_entity(tid, entity_id)
-        rels = application.state.knowledge_repo.get_entity_relationships(tid, entity_id)
-        ev = application.state.knowledge_repo.get_entity_evidence(tid, entity_id)
+        facts = [
+            f for f in application.state.knowledge_repo.list_facts_for_entity(tid, entity_id)
+            if str(f.get("source_document_id") or "") in allowed_ids
+        ]
+        rels = [
+            r for r in application.state.knowledge_repo.get_entity_relationships(tid, entity_id)
+            if str(r.get("source_document_id") or "") in allowed_ids
+        ]
+        ev = [
+            e for e in application.state.knowledge_repo.get_entity_evidence(tid, entity_id)
+            if str(e.get("document_id") or "") in allowed_ids
+        ]
         versions = application.state.knowledge_repo.list_versions(tid, entity_id=entity_id, limit=25)
+        pe = public_kg_row(ent)
+        pe["document_ids"] = sorted(ent_docs[entity_id] & allowed_ids)
         return {
-            "entity": public_kg_row(ent),
+            "entity": pe,
             "facts": [public_kg_row(f) for f in facts],
             "relationships": [public_kg_row(r) for r in rels],
             "evidence": [public_kg_row(e) for e in ev],
@@ -937,6 +1745,10 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         user = await require_workspace_user(request)
         data = await json_body(request)
         tid = resolve_verified_tenant(request, user, data)
+        allowed_ids = _visible_doc_ids(user, tid)
+        ent_docs = application.state.knowledge_repo.list_entity_document_ids(tid, [entity_id])
+        if not (ent_docs.get(entity_id, set()) & allowed_ids):
+            raise HTTPException(404, "Entidade não encontrada.")
         st = str(data.get("validation_status") or "").strip().upper()
         if st not in VALIDATION_STATUSES:
             raise HTTPException(400, "Estado de validação inválido.")
@@ -960,17 +1772,29 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
     async def knowledge_entity_relationships(entity_id: str, request: Request, relationship_type: str | None = None, valid_at: str | None = None, limit: int = 100):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
-        if not application.state.knowledge_repo.get_entity(tid, entity_id):
+        allowed_ids = _visible_doc_ids(user, tid)
+        ent_docs = application.state.knowledge_repo.list_entity_document_ids(tid, [entity_id])
+        if not (ent_docs.get(entity_id, set()) & allowed_ids) or not application.state.knowledge_repo.get_entity(tid, entity_id):
             raise HTTPException(404, "Entidade não encontrada neste tenant.")
-        return {"relationships": application.state.knowledge_repo.get_entity_relationships(tid, entity_id, relationship_type=relationship_type, valid_at=valid_at, limit=limit)}
+        rels = [
+            r for r in application.state.knowledge_repo.get_entity_relationships(tid, entity_id, relationship_type=relationship_type, valid_at=valid_at, limit=limit)
+            if str(r.get("source_document_id") or "") in allowed_ids
+        ]
+        return {"relationships": rels}
 
     @application.get("/api/knowledge/entities/{entity_id}/evidence")
     async def knowledge_entity_evidence(entity_id: str, request: Request, limit: int = 50):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
-        if not application.state.knowledge_repo.get_entity(tid, entity_id):
+        allowed_ids = _visible_doc_ids(user, tid)
+        ent_docs = application.state.knowledge_repo.list_entity_document_ids(tid, [entity_id])
+        if not (ent_docs.get(entity_id, set()) & allowed_ids) or not application.state.knowledge_repo.get_entity(tid, entity_id):
             raise HTTPException(404, "Entidade não encontrada neste tenant.")
-        return {"evidence": application.state.knowledge_repo.get_entity_evidence(tid, entity_id, limit=limit)}
+        ev = [
+            e for e in application.state.knowledge_repo.get_entity_evidence(tid, entity_id, limit=limit)
+            if str(e.get("document_id") or "") in allowed_ids
+        ]
+        return {"evidence": ev}
 
     @application.post("/api/knowledge/graph/traverse")
     async def knowledge_graph_traverse(request: Request):
@@ -980,6 +1804,12 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         start_id = str(data.get("entity_id") or "").strip()
         if not start_id:
             raise HTTPException(400, "Indique `entity_id` inicial.")
+        allowed_ids = _visible_doc_ids(
+            user,
+            tid,
+            document_id=data.get("document_id"),
+            group_id=data.get("group_id"),
+        )
         try:
             return traverse_graph(
                 application.state.knowledge_repo,
@@ -991,6 +1821,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                 validation_status=data.get("validation_status"),
                 valid_at=data.get("valid_at"),
                 limit=int(data.get("limit") or 50),
+                allowed_document_ids=allowed_ids,
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
@@ -1004,8 +1835,16 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tgt_id = str(data.get("target_entity_id") or "").strip()
         if not src_id or not tgt_id:
             raise HTTPException(400, "Indique `source_entity_id` e `target_entity_id`.")
+        allowed_ids = _visible_doc_ids(user, tid)
         try:
-            return find_shortest_path(application.state.knowledge_repo, tid, src_id, tgt_id, max_depth=int(data.get("max_depth") or 4))
+            return find_shortest_path(
+                application.state.knowledge_repo,
+                tid,
+                src_id,
+                tgt_id,
+                max_depth=int(data.get("max_depth") or 4),
+                allowed_document_ids=allowed_ids,
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
@@ -1016,8 +1855,19 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user, data)
         if "sql" in data or "raw_sql" in data:
             raise HTTPException(400, "Consultas SQL arbitrárias não são permitidas; utilize apenas o esquema estruturado validado.")
+        allowed_ids = _visible_doc_ids(
+            user,
+            tid,
+            document_id=data.get("document_id"),
+            group_id=data.get("group_id"),
+        )
         try:
-            return structured_graph_query(application.state.knowledge_repo, tid, data)
+            return structured_graph_query(
+                application.state.knowledge_repo,
+                tid,
+                data,
+                allowed_document_ids=allowed_ids,
+            )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
 
@@ -1027,7 +1877,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         data = await json_body(request) if (await request.body()) else {}
         tid = resolve_verified_tenant(request, user, data)
         row = application.state.catalog.get(document_id, tenant_id=tid)
-        if not row or not application.state.catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(application.state.catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado no catálogo.")
         try:
             res = await extract_document_to_graph(
@@ -1052,23 +1902,36 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
     async def knowledge_list_extraction_jobs(request: Request, limit: int = 50):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
-        return {"jobs": application.state.knowledge_repo.list_extraction_jobs(tid, limit=limit)}
+        allowed_ids = _visible_doc_ids(user, tid)
+        jobs = [
+            j for j in application.state.knowledge_repo.list_extraction_jobs(tid, limit=limit)
+            if str(j.get("document_id") or "") in allowed_ids
+        ]
+        return {"jobs": jobs}
 
     @application.get("/api/knowledge/extraction/jobs/{job_id}")
     async def knowledge_get_extraction_job(job_id: str, request: Request):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
         job = application.state.knowledge_repo.get_extraction_job(tid, job_id)
-        if not job:
+        allowed_ids = _visible_doc_ids(user, tid)
+        if not job or str(job.get("document_id") or "") not in allowed_ids:
             raise HTTPException(404, "Trabalho de extração não encontrado.")
         return {"job": job}
 
     @application.post("/api/knowledge/graphrag/search")
     async def knowledge_graphrag_search(request: Request):
-        user = await application.state.auth.authenticate(request)
+        user = await require_workspace_user(request)
         data = await json_body(request)
         tid = resolve_verified_tenant(request, user, data)
         try:
+            visible_rows = application.state.catalog.list_visible(
+                tenant_id=tid,
+                user_id=user["id"],
+                scope_filter="all",
+                user_group_ids=_user_groups(user["id"], tid),
+            )
+            visible_ids = {str(r["id"]) for r in visible_rows}
             res = await run_graphrag_search(
                 repo=application.state.knowledge_repo,
                 tenant_id=tid,
@@ -1084,6 +1947,14 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                 embedding_manager=application.state.embedding_manager,
                 include_semantic_units=True,
             )
+            res["results"] = [r for r in (res.get("results") or []) if str(r.get("document_id") or "") in visible_ids]
+            res["total_results"] = len(res["results"])
+            gc = res.get("graph_context")
+            if isinstance(gc, dict) and isinstance(gc.get("relationships"), list):
+                gc["relationships"] = [
+                    rel for rel in gc["relationships"]
+                    if not rel.get("source_document_id") or str(rel["source_document_id"]) in visible_ids
+                ]
             application.state.repo.append_audit(
                 source="knowledge_graph",
                 category="graphrag_search",
@@ -1104,6 +1975,12 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         user = await application.state.auth.authenticate(request)
         data = await json_body(request)
         tid = resolve_verified_tenant(request, user, data)
+        allowed_ids = _visible_doc_ids(
+            user,
+            tid,
+            document_id=data.get("document_id"),
+            group_id=data.get("group_id"),
+        )
         try:
             res = analyze_impact(
                 application.state.knowledge_repo,
@@ -1112,6 +1989,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                 query=data.get("query"),
                 depth=int(data.get("depth") or 3),
                 limit=int(data.get("limit") or 100),
+                allowed_document_ids=allowed_ids,
             )
             return res
         except ValueError as exc:
@@ -1126,7 +2004,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         review_type = str(data.get("review_type") or "auto").strip().lower()
         if doc_id:
             row = application.state.catalog.get(doc_id, tenant_id=tid)
-            if not row or not application.state.catalog.can_access(row, user_id=user["id"]):
+            if not row or not _can_access_doc(application.state.catalog, row, user_id=user["id"], tid=tid):
                 raise HTTPException(404, "Documento não encontrado.")
             try:
                 return JSONResponse(
@@ -1244,8 +2122,8 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         if (
             not left_row
             or not right_row
-            or not application.state.catalog.can_access(left_row, user_id=user["id"])
-            or not application.state.catalog.can_access(right_row, user_id=user["id"])
+            or not _can_access_doc(application.state.catalog, left_row, user_id=user["id"], tid=tid)
+            or not _can_access_doc(application.state.catalog, right_row, user_id=user["id"], tid=tid)
         ):
             raise HTTPException(404, "Documento não encontrado no catálogo.")
         try:
@@ -1361,7 +2239,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         data = await json_body(request)
         tid = resolve_verified_tenant(request, user, data)
         doc_row = application.state.catalog.get(document_id, tenant_id=tid)
-        if not doc_row or not application.state.catalog.can_access(doc_row, user_id=user["id"]):
+        if not doc_row or not _can_access_doc(application.state.catalog, doc_row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         prio = max(1, min(int(data.get("priority") or 1), 4))
         gen_emb = bool(data.get("generate_embeddings", False))
@@ -1420,7 +2298,9 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
 
     @application.get("/api/me")
     async def me(request: Request):
-        return me_result(await application.state.auth.authenticate(request))
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        return me_result(user, tid=tid)
 
     @application.post("/api/login")
     async def login(request: Request):
@@ -1450,12 +2330,17 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
 
     @application.get("/api/documents")
     async def documents(request: Request):
-        user = await application.state.auth.authenticate(request)
+        user = await require_workspace_user(request)
         tid = resolve_verified_tenant(request, user)
         scope_filter = request.query_params.get("scope", "all").strip().lower()
         if scope_filter not in ("all", "corporate", "personal", "reference"):
             raise HTTPException(400, "Filtro de âmbito inválido.")
-        all_visible = application.state.catalog.list_visible(tenant_id=tid, user_id=user["id"], scope_filter="all")
+        all_visible = application.state.catalog.list_visible(
+            tenant_id=tid,
+            user_id=user["id"],
+            scope_filter="all",
+            user_group_ids=_user_groups(user["id"], tid),
+        )
         corp_total = sum(1 for r in all_visible if (r.get("scope") or "corporate") == "corporate")
         pers_total = sum(1 for r in all_visible if r.get("scope") == "personal")
         ref_total = sum(1 for r in all_visible if r.get("scope") == "reference")
@@ -1471,7 +2356,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
 
     @application.post("/api/documents")
     async def upload(request: Request):
-        user = await application.state.auth.authenticate(request)
+        user = await require_workspace_user(request)
         tid = resolve_verified_tenant(request, user)
         try:
             form = await request.form(max_files=settings.max_batch, max_fields=12)
@@ -1486,8 +2371,15 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                 raise HTTPException(400, "Âmbito documental inválido. Use 'corporate', 'personal' ou 'reference'.")
             if doc_scope in ("corporate", "reference") and not application.state.auth.can_manage(user):
                 raise HTTPException(403, "Só administradores podem gerir documentos corporativos ou base legal.")
+            raw_group = form.get("group_id")
+            doc_group_id = str(raw_group).strip() if isinstance(raw_group, str) and raw_group.strip() else None
+            if doc_group_id is not None:
+                if doc_scope != "corporate":
+                    raise HTTPException(400, "Grupos/departamentos só se aplicam a documentos corporativos.")
+                if not application.state.catalog.get_group(doc_group_id, tenant_id=tid):
+                    raise HTTPException(400, "Grupo indicado não existe neste ambiente.")
             files = form.getlist("files")
-            if not 1 <= len(files) <= settings.max_batch or any(not isinstance(f, UploadFile) for f in files) or any(k not in ("files", "scope") for k in form):
+            if not 1 <= len(files) <= settings.max_batch or any(not isinstance(f, UploadFile) for f in files) or any(k not in ("files", "scope", "group_id") for k in form):
                 raise HTTPException(400, "Use o campo files, com 1 a 10 ficheiros.")
             validated = []
             for file in files:
@@ -1529,6 +2421,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                             identifier,
                             scope=doc_scope,
                             owner_user_id=user["id"] if doc_scope == "personal" else None,
+                            group_id=doc_group_id,
                             tenant_id=tid,
                         )
                         row = catalog.get(identifier, tenant_id=tid)
@@ -1542,13 +2435,43 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         finally:
             await form.close()
 
+    @application.patch("/api/documents/{identifier}/group")
+    async def documents_set_group(identifier: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem atribuir grupos a documentos corporativos.")
+        data = await json_body(request)
+        tid = resolve_verified_tenant(request, user, data)
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        raw_gid = data.get("group_id")
+        gid = str(raw_gid).strip() if isinstance(raw_gid, str) and raw_gid.strip() else None
+        try:
+            updated = application.state.catalog.set_document_group(identifier, gid, tenant_id=tid)
+        except KeyError:
+            raise HTTPException(404, "Documento não encontrado.") from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        application.state.repo.append_audit(
+            source="access_control",
+            category="document_acl",
+            action="document_group_updated",
+            resource=updated["name"],
+            actor_id=user["id"],
+            result="success",
+            correlation_id="dgrp-" + uuid.uuid4().hex[:12],
+            metadata={"document_id": identifier, "group_id": gid},
+            tenant_id=tid,
+        )
+        return {"document": public_document(updated, viewer_user_id=user["id"])}
+
     @application.post("/api/documents/{identifier}/retry")
     async def retry(identifier: str, request: Request):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         if not catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user)):
             raise HTTPException(403, "Só administradores podem gerir documentos corporativos.")
@@ -1564,7 +2487,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user)
         catalog, worker = application.state.catalog, application.state.worker
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         if not catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user)):
             raise HTTPException(403, "Só administradores podem gerir documentos corporativos.")
@@ -1596,8 +2519,8 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         if (
             not left_row
             or not right_row
-            or not catalog.can_access(left_row, user_id=user["id"])
-            or not catalog.can_access(right_row, user_id=user["id"])
+            or not _can_access_doc(catalog, left_row, user_id=user["id"], tid=tid)
+            or not _can_access_doc(catalog, right_row, user_id=user["id"], tid=tid)
         ):
             raise HTTPException(404, "Documento não encontrado ou sem permissão de acesso.")
         try:
@@ -1644,6 +2567,12 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         counterparty = str(data.get("counterparty") or "").strip()[:120]
         objective = str(data.get("objective") or "").strip()[:1500]
         duration_or_value = str(data.get("duration_or_value") or "").strip()[:400]
+        vigencia = str(data.get("vigencia") or "").strip()[:200]
+        pre_aviso = str(data.get("pre_aviso") or "").strip()[:200]
+        valor = str(data.get("valor") or "").strip()[:200]
+        limite_responsabilidade = str(data.get("limite_responsabilidade") or "").strip()[:300]
+        foro = str(data.get("foro") or "").strip()[:160]
+        prazo_sanacao = str(data.get("prazo_sanacao") or "").strip()[:160]
         extra_notes = str(data.get("extra_notes") or "").strip()[:1500]
         raw_frameworks = data.get("frameworks")
         frameworks = [str(f).strip() for f in raw_frameworks] if isinstance(raw_frameworks, list) else None
@@ -1653,7 +2582,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         if isinstance(raw_ref_ids, list):
             for rid in raw_ref_ids[:4]:
                 row = catalog.get(str(rid).strip(), tenant_id=tid)
-                if row and catalog.can_access(row, user_id=user["id"]):
+                if row and _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
                     p = catalog.path(row, tenant_id=tid)
                     if p and p.is_file():
                         ref_docs.append({"name": row["name"], "scope": row.get("scope") or "corporate", "extension": row["extension"], "path": str(p)})
@@ -1669,32 +2598,60 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             eff_title = title or tpl_meta["title"]
             safe_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", eff_title).strip("_")[:64] or tpl_meta["id"]
             eff_fw = frameworks if frameworks else list(tpl_meta["default_frameworks"])
+            edited_unfilled = find_unfilled_placeholders(edited_content)
             draft = {
                 "template_id": tpl_meta["id"],
                 "title": eff_title,
                 "suggested_filename": f"{safe_slug}.md",
                 "suggested_docx_filename": f"{safe_slug}.docx",
                 "frameworks": eff_fw,
+                "clause_versions": get_clause_versions(eff_fw),
+                "unfilled_placeholders": edited_unfilled,
+                "ready_for_final_export": len(edited_unfilled) == 0,
                 "ai_refined": False,
+                "ai_refinement_status": "not_requested",
+                "ai_refinement_reasons": [],
+                "ai_refinement_num_ctx": int(getattr(settings, "refinement_num_ctx", 16384)),
+                "ai_sections_refined": 0,
+                "ai_proposed_content": None,
+                "ai_proposed_diff": None,
+                "reference_count": 0,
+                "reference_annex_title": None,
+                "reference_annex_markdown": None,
+                "reference_items": [],
                 "content": edited_content,
                 "disclaimer": "Conteúdo editado manualmente pelo utilizador — recomenda-se revisão humana final antes de assinatura ou aprovação.",
             }
         else:
-            draft = await generate_document_draft(
-                template_id=template_id,
-                title=title,
-                company_name=company_name,
-                counterparty=counterparty,
-                objective=objective,
-                duration_or_value=duration_or_value,
-                extra_notes=extra_notes,
-                frameworks=frameworks,
-                reference_docs=ref_docs,
-                use_ai=use_ai,
-                ollama_url=settings.ollama_url,
-                chat_model=application.state.upstream.current_chat_model(),
-                http_client=application.state.upstream.client,
-            )
+            try:
+                draft = await generate_document_draft(
+                    template_id=template_id,
+                    title=title,
+                    company_name=company_name,
+                    counterparty=counterparty,
+                    objective=objective,
+                    duration_or_value=duration_or_value,
+                    vigencia=vigencia,
+                    pre_aviso=pre_aviso,
+                    valor=valor,
+                    limite_responsabilidade=limite_responsabilidade,
+                    foro=foro,
+                    prazo_sanacao=prazo_sanacao,
+                    extra_notes=extra_notes,
+                    frameworks=frameworks,
+                    reference_docs=ref_docs,
+                    use_ai=use_ai,
+                    ollama_url=settings.ollama_url,
+                    chat_model=application.state.upstream.current_chat_model() if use_ai else settings.chat_model,
+                    http_client=application.state.upstream.client,
+                    edition=getattr(settings, "edition", "pt"),
+                    allow_eurollm=bool(getattr(settings, "enable_eurollm", False)),
+                    strict_edition_models=bool(getattr(settings, "strict_edition_models", False)),
+                    deployment_profile=getattr(settings, "deployment_profile", "mid_32gb"),
+                    refinement_num_ctx=getattr(settings, "refinement_num_ctx", 16384),
+                )
+            except EditionModelViolationError as exc:
+                raise HTTPException(400, str(exc)) from None
 
         saved_doc = None
         if save_scope:
@@ -1709,7 +2666,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             existing_id = catalog.by_hash(digest, tenant_id=tid)
             if existing_id:
                 existing_row = catalog.get(existing_id, tenant_id=tid)
-                if existing_row and catalog.can_access(existing_row, user_id=user["id"]):
+                if existing_row and _can_access_doc(catalog, existing_row, user_id=user["id"], tid=tid):
                     saved_doc = public_document(existing_row, viewer_user_id=user["id"])
             if saved_doc is None:
                 identifier = uuid.uuid4().hex
@@ -1744,7 +2701,13 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
                 actor_id=user["id"],
                 result="success",
                 correlation_id="draft-" + uuid.uuid4().hex[:12],
-                metadata={"template_id": draft["template_id"], "saved_scope": save_scope or None, "ai_refined": draft["ai_refined"]},
+                metadata={
+                    "template_id": draft["template_id"],
+                    "saved_scope": save_scope or None,
+                    "ai_refined": draft["ai_refined"],
+                    "ai_refinement_status": draft.get("ai_refinement_status"),
+                    "ai_refinement_reasons_count": len(draft.get("ai_refinement_reasons") or []),
+                },
                 tenant_id=tid,
             )
         return {**draft, "saved_document": saved_doc}
@@ -1758,11 +2721,26 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         content = data.get("content")
         if not isinstance(content, str) or not content.strip() or len(content) > 500_000:
             raise HTTPException(400, "Conteúdo inválido para exportação DOCX.")
+        export_mode = str(data.get("export_mode") or "draft").strip().lower()
+        if export_mode not in ("draft", "final"):
+            raise HTTPException(400, "Modo de exportação inválido. Use 'draft' ou 'final'.")
+        if export_mode == "final":
+            pending = find_unfilled_placeholders(content)
+            if pending:
+                raise HTTPException(
+                    400,
+                    f"Exportação final bloqueada: preencha todos os campos obrigatórios antes de emitir versão final ({', '.join(pending[:8])}).",
+                )
         raw_fn = str(data.get("filename") or title).strip()
         safe_fn = (re.sub(r"[^A-Za-z0-9._-]+", "_", raw_fn).strip("_") or "documento_aegisbox")[:80]
         if not safe_fn.lower().endswith(".docx"):
             safe_fn += ".docx"
-        docx_bytes = markdown_to_docx_bytes(title, content, subtitle="Gerado via AegisBox Document Studio (PT/UE)")
+        subtitle = (
+            "Versão Final para Revisão e Assinatura — AegisBox Document Studio (PT/UE)"
+            if export_mode == "final"
+            else "Rascunho de Trabalho — AegisBox Document Studio (PT/UE)"
+        )
+        docx_bytes = markdown_to_docx_bytes(title, content, subtitle=subtitle)
         return Response(
             content=docx_bytes,
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -1778,11 +2756,26 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         content = data.get("content")
         if not isinstance(content, str) or not content.strip() or len(content) > 500_000:
             raise HTTPException(400, "Conteúdo inválido para exportação PDF.")
+        export_mode = str(data.get("export_mode") or "draft").strip().lower()
+        if export_mode not in ("draft", "final"):
+            raise HTTPException(400, "Modo de exportação inválido. Use 'draft' ou 'final'.")
+        if export_mode == "final":
+            pending = find_unfilled_placeholders(content)
+            if pending:
+                raise HTTPException(
+                    400,
+                    f"Exportação final bloqueada: preencha todos os campos obrigatórios antes de emitir versão final ({', '.join(pending[:8])}).",
+                )
         raw_fn = str(data.get("filename") or title).strip()
         safe_fn = (re.sub(r"[^A-Za-z0-9._-]+", "_", raw_fn).strip("_") or "documento_aegisbox")[:80]
         if not safe_fn.lower().endswith(".pdf"):
             safe_fn += ".pdf"
-        subtitle = str(data.get("subtitle") or "Gerado via AegisBox Document Studio (PT/UE)").strip()[:160]
+        default_sub = (
+            "Versão Final para Revisão e Assinatura — AegisBox Document Studio (PT/UE)"
+            if export_mode == "final"
+            else "Rascunho de Trabalho — AegisBox Document Studio (PT/UE)"
+        )
+        subtitle = str(data.get("subtitle") or default_sub).strip()[:160]
         pdf_bytes = markdown_to_pdf_bytes(title, content, subtitle=subtitle)
         return Response(
             content=pdf_bytes,
@@ -1805,8 +2798,8 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         if (
             not left_row
             or not right_row
-            or not catalog.can_access(left_row, user_id=user["id"])
-            or not catalog.can_access(right_row, user_id=user["id"])
+            or not _can_access_doc(catalog, left_row, user_id=user["id"], tid=tid)
+            or not _can_access_doc(catalog, right_row, user_id=user["id"], tid=tid)
         ):
             raise HTTPException(404, "Documento não encontrado ou sem permissão de acesso.")
         try:
@@ -1840,7 +2833,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         ext = str(row.get("extension") or "").lower()
         editable = ext in (".md", ".txt", ".docx")
@@ -1874,7 +2867,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user, data)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         if not catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user)):
             raise HTTPException(403, "Sem permissão para editar este documento.")
@@ -1904,6 +2897,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
+        await _invalidate_document_indexes(row, tid)
         application.state.worker.wake.set()
         if not read_only_mode:
             application.state.repo.append_audit(
@@ -1929,7 +2923,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         versions = catalog.list_versions(identifier, tenant_id=tid)
         return {
@@ -1944,7 +2938,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         if not catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user)):
             raise HTTPException(403, "Sem permissão para restaurar versões deste documento.")
@@ -1967,6 +2961,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             change_note=f"Restaurada da v{int(version_number)}",
             tenant_id=tid,
         )
+        await _invalidate_document_indexes(row, tid)
         application.state.worker.wake.set()
         if not read_only_mode:
             application.state.repo.append_audit(
@@ -1986,13 +2981,215 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             "versions": catalog.list_versions(identifier, tenant_id=tid),
         }
 
+    @application.post("/api/documents/{identifier}/apply-corrections")
+    async def documents_apply_corrections(identifier: str, request: Request):
+        user = await application.state.auth.authenticate(request)
+        raw_body = await request.body()
+        data = await json_body(request) if raw_body.strip() else {}
+        tid = resolve_verified_tenant(request, user, data)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
+            raise HTTPException(404, "Documento não encontrado.")
+        if not catalog.can_modify(row, user_id=user["id"], is_admin=application.state.auth.can_manage(user)):
+            raise HTTPException(403, "Sem permissão para aplicar correções neste documento.")
+        if read_only_mode:
+            raise HTTPException(503, "Instância em modo read-only.")
+        ext = str(row.get("extension") or "").lower()
+        if ext not in (".md", ".txt", ".docx"):
+            raise HTTPException(400, "Apenas documentos .md, .txt e .docx suportam aplicação direta de correções.")
+
+        knowledge_repo = application.state.knowledge_repo
+        req_job_id = str(data.get("job_id") or "").strip()
+        if req_job_id:
+            job = knowledge_repo.get_doc_intel_job(tid, req_job_id)
+            if not job or job.get("document_id") != identifier:
+                raise HTTPException(404, "Análise de validação não encontrada para este documento.")
+        else:
+            jobs = knowledge_repo.list_doc_intel_jobs(tid, limit=50)
+            latest = next((j for j in jobs if j.get("document_id") == identifier), None)
+            if not latest:
+                raise HTTPException(404, "Nenhuma análise de validação encontrada para este documento.")
+            job = knowledge_repo.get_doc_intel_job(tid, latest["id"])
+            if not job:
+                raise HTTPException(404, "Nenhuma análise de validação encontrada para este documento.")
+
+        job_findings = list(job.get("findings") or [])
+        raw_finding_ids = data.get("finding_ids")
+        if raw_finding_ids is not None:
+            if not isinstance(raw_finding_ids, list) or not raw_finding_ids:
+                raise HTTPException(400, "Indique uma lista não vazia de `finding_ids` ou omita o campo.")
+            by_id = {str(f["id"]): f for f in job_findings}
+            selected_findings: list[dict] = []
+            for raw_fid in raw_finding_ids:
+                fid = str(raw_fid).strip()
+                target = by_id.get(fid)
+                if not target:
+                    target = knowledge_repo.get_doc_intel_finding(tid, fid)
+                    if not target or target.get("document_id") != identifier:
+                        raise HTTPException(404, f"Achado não encontrado para este documento: {fid}.")
+                if str(target.get("validation_status") or "").upper() != "ACCEPTED" or not str(target.get("reviewer_id") or "").strip():
+                    raise HTTPException(
+                        400,
+                        f"O achado {fid} não possui decisão humana ACCEPTED registada e não pode ser aplicado.",
+                    )
+                selected_findings.append(target)
+        else:
+            selected_findings = [
+                f for f in job_findings
+                if str(f.get("validation_status") or "").upper() == "ACCEPTED"
+                and str(f.get("reviewer_id") or "").strip()
+            ]
+            if not selected_findings:
+                raise HTTPException(400, "Nenhuma correção com decisão humana ACCEPTED encontrada para aplicar.")
+
+        file_path = catalog.path(row, tenant_id=tid)
+        if not file_path or not file_path.is_file():
+            raise HTTPException(404, "Ficheiro em disco ausente.")
+        if ext == ".docx":
+            pages = load_document_pages(file_path, ext)
+            current_text = "\n\n".join(t for _, t in pages if t.strip())
+        else:
+            current_text = file_path.read_text(encoding="utf-8", errors="replace")
+
+        prev_version = catalog.current_version_number(identifier, tenant_id=tid)
+        try:
+            applied_res = apply_accepted_corrections(current_text, selected_findings)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+        if ext == ".docx":
+            title_base = row["name"].rsplit(".", 1)[0]
+            new_bytes = markdown_to_docx_bytes(
+                title_base,
+                applied_res["updated_text"],
+                subtitle=f"Correções humanas aplicadas (v{prev_version} → v{prev_version + 1}) — AegisBox",
+            )
+        else:
+            new_bytes = applied_res["updated_text"].encode("utf-8")
+
+        digest = hashlib.sha256(new_bytes).hexdigest()
+        change_note = str(data.get("change_note") or "").strip()[:280] or (
+            f"Aplicadas {len(applied_res['applied'])} correção(ões) aceite(s) (v{prev_version} -> v{prev_version + 1})"
+        )
+        try:
+            updated = catalog.update_document_content(
+                identifier,
+                new_bytes,
+                digest,
+                user["id"],
+                change_note=change_note,
+                tenant_id=tid,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        await _invalidate_document_indexes(row, tid)
+        application.state.worker.wake.set()
+        new_ver = int(updated.get("version_number") or (prev_version + 1))
+        applied_at = utcnow_iso()
+
+        if not read_only_mode:
+            application.state.repo.append_audit(
+                source="document_intelligence",
+                category="document_edit",
+                action="document_corrections_applied",
+                resource=row["name"],
+                actor_id=user["id"],
+                result="success",
+                correlation_id="appc-" + uuid.uuid4().hex[:12],
+                metadata={
+                    "document_id": identifier,
+                    "job_id": job["id"],
+                    "previous_version": prev_version,
+                    "new_version": new_ver,
+                    "applied_by": user["id"],
+                    "applied_at": applied_at,
+                    "applied_findings": [
+                        {
+                            "finding_id": r["finding_id"],
+                            "section_reference": r["section_reference"],
+                            "accepted_by": r["accepted_by"],
+                            "accepted_at": r["accepted_at"],
+                            "mode": r["mode"],
+                        }
+                        for r in applied_res["applied"]
+                    ],
+                },
+                tenant_id=tid,
+            )
+
+        return {
+            "document": public_document(updated, viewer_user_id=user["id"]),
+            "previous_version": prev_version,
+            "version_number": new_ver,
+            "versions": catalog.list_versions(identifier, tenant_id=tid),
+            "applied_count": len(applied_res["applied"]),
+            "applied_findings": applied_res["applied"],
+            "diff_summary": applied_res["diff_summary"],
+            "clause_diffs": applied_res["clause_diffs"],
+            "redline_download_url": f"/documents/{identifier}/versions/{new_ver}/redline-docx?against={prev_version}",
+            "audit": {
+                "applied_by": user["id"],
+                "applied_at": applied_at,
+                "job_id": job["id"],
+                "accepted_by": sorted({r["accepted_by"] for r in applied_res["applied"] if r.get("accepted_by")}),
+            },
+        }
+
+    @application.get("/api/documents/{identifier}/versions/{version_number}/redline-docx")
+    async def documents_version_redline_docx(identifier: str, version_number: int, request: Request, against: int | None = None):
+        user = await application.state.auth.authenticate(request)
+        tid = resolve_verified_tenant(request, user)
+        catalog = application.state.catalog
+        row = catalog.get(identifier, tenant_id=tid)
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
+            raise HTTPException(404, "Documento não encontrado.")
+        left_ver = int(against) if against is not None else int(version_number) - 1
+        right_ver = int(version_number)
+        if left_ver < 1 or right_ver < 1 or left_ver == right_ver:
+            raise HTTPException(400, "Versões inválidas para comparação redline.")
+        versions = catalog.list_versions(identifier, tenant_id=tid)
+        left_meta = next((v for v in versions if int(v["version_number"]) == left_ver), None)
+        right_meta = next((v for v in versions if int(v["version_number"]) == right_ver), None)
+        if not left_meta or not right_meta:
+            raise HTTPException(404, "Uma ou ambas as versões não foram encontradas.")
+        left_path = catalog.version_path(identifier, left_ver, left_meta["extension"], tenant_id=tid)
+        right_path = catalog.version_path(identifier, right_ver, right_meta["extension"], tenant_id=tid)
+        if not left_path.is_file() or not right_path.is_file():
+            raise HTTPException(404, "Ficheiro de versão ausente em disco.")
+
+        def _read_ver_text(vpath: Path, vext: str) -> str:
+            low_ext = str(vext or "").lower()
+            if low_ext == ".docx":
+                pages = load_document_pages(vpath, low_ext)
+                return "\n\n".join(t for _, t in pages if t.strip())
+            return vpath.read_text(encoding="utf-8", errors="replace")
+
+        left_text = _read_ver_text(left_path, left_meta["extension"])
+        right_text = _read_ver_text(right_path, right_meta["extension"])
+        clause_diffs, _ = compute_clause_diffs(left_text, right_text)
+        docx_bytes = build_redline_docx_bytes(
+            f"Redline v{left_ver} → v{right_ver} — {row['name']}",
+            f"{row['name']} (v{left_ver})",
+            f"{row['name']} (v{right_ver})",
+            clause_diffs,
+            subtitle=f"Alterações registadas entre v{left_ver} e v{right_ver} · AegisBox",
+            author=f"AegisBox ({user['id']})",
+        )
+        base = re.sub(r"[^A-Za-z0-9._-]+", "_", row["name"].rsplit(".", 1)[0]).strip("_")[:40] or "doc"
+        return Response(
+            content=docx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Content-Disposition": f'attachment; filename="redline_{base}_v{left_ver}_to_v{right_ver}.docx"'},
+        )
+
     @application.get("/api/documents/{identifier}/placeholders")
     async def documents_get_placeholders(identifier: str, request: Request):
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         if str(row.get("extension") or "").lower() != ".docx":
             raise HTTPException(400, "A deteção de placeholders {{campo}} só está disponível para ficheiros .docx.")
@@ -2009,7 +3206,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user, data)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         if str(row.get("extension") or "").lower() != ".docx":
             raise HTTPException(400, "O preenchimento de modelos só está disponível para ficheiros .docx.")
@@ -2037,7 +3234,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             existing_id = catalog.by_hash(digest, tenant_id=tid)
             if existing_id:
                 existing_row = catalog.get(existing_id, tenant_id=tid)
-                if existing_row and catalog.can_access(existing_row, user_id=user["id"]):
+                if existing_row and _can_access_doc(catalog, existing_row, user_id=user["id"], tid=tid):
                     return {"replaced": replaced_count, "saved_document": public_document(existing_row, viewer_user_id=user["id"])}
             new_id = uuid.uuid4().hex
             dest_path = catalog.path({"id": new_id, "namespace": tid, "extension": ".docx"}, tenant_id=tid)
@@ -2077,7 +3274,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user, data)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         review_type = str(data.get("review_type") or "auto").strip().lower()
         if review_type not in ("auto", "contract", "compliance", "policy", "technical", "regulatory"):
@@ -2110,7 +3307,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         res = analyze_catalog_document(
             repo=application.state.knowledge_repo,
@@ -2173,7 +3370,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         tid = resolve_verified_tenant(request, user)
         catalog = application.state.catalog
         row = catalog.get(identifier, tenant_id=tid)
-        if not row or not catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         try:
             return extract_document_xray(catalog=catalog, tenant_id=tid, document_id=identifier)
@@ -2187,7 +3384,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         user = await application.state.auth.authenticate(request)
         tid = resolve_verified_tenant(request, user)
         row = application.state.catalog.get(identifier, tenant_id=tid)
-        if not row or not application.state.catalog.can_access(row, user_id=user["id"]):
+        if not row or not _can_access_doc(application.state.catalog, row, user_id=user["id"], tid=tid):
             raise HTTPException(404, "Documento não encontrado.")
         file_path = application.state.catalog.path(row, tenant_id=tid)
         if not file_path or not file_path.is_file():
@@ -2198,7 +3395,7 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
 
     @application.post("/api/ask")
     async def ask(request: Request):
-        user = await application.state.auth.authenticate(request)
+        user = await require_workspace_user(request)
         data = await json_body(request)
         tid = resolve_verified_tenant(request, user, data)
         res = await application.state.upstream.ask(question_text(data.get("question")), tenant_id=tid, user_id=user["id"])

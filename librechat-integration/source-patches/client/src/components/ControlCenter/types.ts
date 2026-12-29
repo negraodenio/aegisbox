@@ -20,7 +20,77 @@ export interface ManagedUser {
   email: string;
   role: 'ADMIN' | 'USER' | string;
   provider: string;
+  two_factor_enabled?: boolean;
+  suspended?: boolean;
   created_at: string;
+}
+
+export interface UserInviteRecord {
+  id: string;
+  email: string;
+  name: string;
+  role: 'ADMIN' | 'USER' | string;
+  status: 'pending' | 'accepted' | 'revoked' | 'expired' | string;
+  expires_at: string;
+  created_by: string;
+  created_at: string;
+  accepted_at?: string | null;
+}
+
+export interface AccessGroupRecord {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  created_by?: string | null;
+  created_at: string;
+  member_user_ids: string[];
+  member_count: number;
+  document_count: number;
+}
+
+export interface MfaPolicyState {
+  admin_mfa_required: true;
+  users_mfa_required: boolean;
+  totp_issuer: string;
+}
+
+export interface MfaStatusResponse {
+  required: boolean;
+  enabled: boolean;
+  enforced: boolean;
+  pending_setup?: boolean;
+  admin_mfa_required: true;
+  users_mfa_required: boolean;
+  source?: string;
+}
+
+export interface UsageReportGroupRow {
+  group_id: string;
+  group_name: string;
+  member_count: number;
+  documents_uploaded: number;
+  rag_queries: number;
+  validations: number;
+  drafts_generated: number;
+  corrections_applied: number;
+  total_actions: number;
+}
+
+export interface UsageReportResponse {
+  period_days: number;
+  period_start: string;
+  period_end: string;
+  privacy_guarantee: string;
+  totals: {
+    documents_uploaded: number;
+    rag_queries: number;
+    validations: number;
+    drafts_generated: number;
+    corrections_applied: number;
+    total_actions: number;
+  };
+  groups: UsageReportGroupRow[];
 }
 
 export interface UsersListResponse {
@@ -161,6 +231,18 @@ export interface OllamaModelRecord {
 }
 
 export interface ModelsData {
+  edition?: 'pt' | 'fr' | 'es' | 'de' | 'pl' | string;
+  edition_policy?: {
+    edition: string;
+    label: string;
+    default_chat_model: string;
+    embedding_model: string;
+    preservation_policy: string;
+  };
+  allowed_chat_families?: string[];
+  enable_eurollm?: boolean;
+  amalia_quant?: string;
+  igpu_offload_status?: 'gpu_offload' | 'cpu_only' | 'idle' | string;
   runtime_status: string;
   active_probe_status: string;
   configured_chat_model: string;
@@ -555,6 +637,7 @@ export interface KnowledgeEntityRecord {
   confidence: number;
   extraction_status: string;
   validation_status: string;
+  document_ids?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -593,6 +676,19 @@ export interface KnowledgeExtractionJobRecord {
 export interface KnowledgeGraphData {
   available: boolean;
   tenant_id?: string;
+  acl_enforced?: boolean;
+  active_filters?: {
+    document_id?: string | null;
+    group_id?: string | null;
+  };
+  available_groups?: Array<{ id: string; name: string }>;
+  available_documents?: Array<{
+    id: string;
+    name: string;
+    scope?: string;
+    group_id?: string | null;
+    extracted?: boolean;
+  }>;
   stats?: {
     backend: string;
     schema: string;

@@ -22,7 +22,7 @@ Analisa o documento em contexto sob a perspetiva de risco para o prestador e org
 Inclui exclusivamente cláusulas presentes no texto recuperado.
 ```
 
-**Síntese para Conselho de Administração (`ministral-3:3b` ou `amalia-9b`):**
+**Síntese para Conselho de Administração (`amalia-9b`):**
 
 ```text
 Produz um briefing executivo de no máximo 10 linhas com:
@@ -52,7 +52,7 @@ Sempre que o AegisBox gerar uma tabela comparativa, um cálculo de penalização
 
 ---
 
-## Estratégia Dual-Model para Ganhar Velocidade em CPU
+## Estratégia de Desempenho com `amalia-9b`
 
-- **Fase de triagem (`ministral-3:3b`):** leitura rápida de anexos, listagem de tópicos e rascunho inicial.
-- **Fase de decisão (`amalia-9b`):** redação final em PT-PT rigoroso, parecer jurídico e verificação fina contra normas nacionais e europeias.
+- **Triagem rápida:** faça perguntas focadas por cláusula ou secção-alvo para reduzir tempo de inferência.
+- **Decisão e parecer final:** use `amalia-9b` (`Q5_K_M` em 32 GB ou `Q8_0` em 64 GB) com offload iGPU Vulkan/ROCm para respostas fluentes em PT-PT rigoroso.

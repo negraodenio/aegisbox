@@ -689,4 +689,232 @@ describe('ControlCenter v1.0 sections & auth states', () => {
     expect(sec.textContent).toContain('Adicionar Utilizador');
     expect(sec.textContent).toContain('Promover a Admin');
   });
+
+  test('renders AMALIA-only PT edition catalog without Mistral or Ministral mentions', async () => {
+    const snapshot = sampleSnapshot();
+    snapshot.models = {
+      ...snapshot.models,
+      edition: 'pt',
+      amalia_quant: 'Q5_K_M',
+      igpu_offload_status: 'gpu_offload',
+      edition_policy: {
+        edition: 'pt',
+        label: 'Portugal (PT-PT)',
+        default_chat_model: 'amalia-9b',
+        embedding_model: 'bge-m3:567m',
+        preservation_policy: 'Edição Portugal: apenas AMALIA-9B (Q5_K_M padrão em 32 GB) e bge-m3:567m.',
+      },
+      sovereign_catalog: [
+        {
+          id: 'amalia',
+          name: 'AMALIA 9B',
+          tag: 'amalia-9b (AMALIA-9B-0626-DPO · Q5_K_M)',
+          region: 'UE · Portugal',
+          provider: 'Consórcio Nacional',
+          license: 'Apache 2.0',
+          min_ram: '32 GB dual-channel',
+          role: 'Modelo único principal da edição PT',
+          installed: true,
+          detected_models: ['amalia-9b'],
+        },
+      ],
+    };
+    mockFetch.mockResolvedValue({ ok: true, json: async () => snapshot });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Modelos IA' }));
+    const text = screen.getByTestId('section-models').textContent || '';
+    expect(text).toContain('Edição Portugal · AMALIA 9B');
+    expect(text).toContain('Q5_K_M');
+    expect(text).toContain('Offload GPU/iGPU ativo');
+    expect(text).not.toContain('Mistral');
+    expect(text).not.toContain('Ministral');
+  });
+
+  test('UsersSection exposes Groups ACL, mandatory ADMIN MFA policy, and privacy-preserving aggregated usage report', async () => {
+    const snapshot = sampleSnapshot();
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/users/invites')) {
+        return { ok: true, json: async () => ({ invites: [] }) };
+      }
+      if (url.includes('/users')) {
+        return {
+          ok: true,
+          json: async () => ({
+            users: [
+              { id: '0123456789abcdef01234567', name: 'Admin', username: 'admin', email: 'admin@empresa.pt', role: 'ADMIN', provider: 'local', two_factor_enabled: true, created_at: '2026-12-01T00:00:00Z' },
+            ],
+            total: 1,
+            admin_count: 1,
+            current_user_id: '0123456789abcdef01234567',
+          }),
+        };
+      }
+      if (url.includes('/groups')) {
+        return {
+          ok: true,
+          json: async () => ({
+            groups: [
+              { id: 'grp-1', name: 'Financeiro', slug: 'financeiro', description: 'Dept Financeiro', created_at: '2026-12-01T00:00:00Z', member_user_ids: [], member_count: 0, document_count: 1 },
+            ],
+          }),
+        };
+      }
+      if (url.includes('/auth/mfa/status')) {
+        return {
+          ok: true,
+          json: async () => ({ required: true, enabled: true, enforced: true, admin_mfa_required: true, users_mfa_required: false }),
+        };
+      }
+      if (url.includes('/usage-report')) {
+        return {
+          ok: true,
+          json: async () => ({
+            period_days: 30,
+            period_start: '2026-11-29T00:00:00Z',
+            period_end: '2026-12-29T00:00:00Z',
+            privacy_guarantee: 'Relatório estritamente agregado por grupo e período.',
+            totals: { documents_uploaded: 2, rag_queries: 5, validations: 1, drafts_generated: 1, corrections_applied: 0, total_actions: 9 },
+            groups: [
+              { group_id: 'grp-1', group_name: 'Financeiro', member_count: 2, documents_uploaded: 2, rag_queries: 5, validations: 1, drafts_generated: 1, corrections_applied: 0, total_actions: 9 },
+            ],
+          }),
+        };
+      }
+      return { ok: true, json: async () => snapshot };
+    });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Utilizadores & Acessos/i }));
+    await waitFor(() => expect(screen.getByTestId('section-users')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('tab', { name: /Grupos & ACL/i }));
+    expect(await screen.findByText('Financeiro')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Política MFA\/TOTP/i }));
+    expect(await screen.findByTestId('users-tab-mfa')).toHaveTextContent('obrigatório (forçado)');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Utilização Agregada/i }));
+    const usageTab = await screen.findByTestId('users-tab-usage');
+    await waitFor(() => expect(usageTab).toHaveTextContent('Financeiro'));
+    expect(usageTab).toHaveTextContent('Relatório estritamente agregado');
+  });
+
+  it('filters Knowledge Graph visually by group and document respecting ACL', async () => {
+    const baseKg = {
+      available: true,
+      acl_enforced: true,
+      available_groups: [
+        { id: 'grp-fin', name: 'Financeiro' },
+        { id: 'grp-jur', name: 'Juridico' },
+      ],
+      available_documents: [
+        { id: 'doc-fin', name: 'Relatorio_Financeiro.txt', scope: 'corporate', group_id: 'grp-fin', extracted: true },
+        { id: 'doc-jur', name: 'Contrato_Juridico.txt', scope: 'corporate', group_id: 'grp-jur', extracted: true },
+      ],
+      stats: {
+        backend: 'sqlite',
+        schema: 'aegisbox_knowledge',
+        migration_version: 3,
+        rls_enforced: true,
+        counts: { entities: 2, relationships: 1, facts: 1, evidence: 1 },
+        domain_distribution: {},
+        entity_type_distribution: {},
+        validation_distribution: {},
+        pending_validation_count: 0,
+        extraction_failures: 0,
+      },
+      pending_extraction_count: 0,
+      pending_documents: [],
+      entities: [
+        {
+          id: 'ent-fin',
+          tenant_id: 't1',
+          entity_type: 'DOCUMENT',
+          canonical_name: 'Relatorio_Financeiro.txt',
+          normalized_name: 'relatorio_financeiro.txt',
+          description: '',
+          domain: 'finance',
+          attributes: {},
+          confidence: 0.98,
+          extraction_status: 'EXTRACTED',
+          validation_status: 'EXTRACTED',
+          document_ids: ['doc-fin'],
+          created_at: '2026-12-29T00:00:00Z',
+          updated_at: '2026-12-29T00:00:00Z',
+        },
+        {
+          id: 'ent-jur',
+          tenant_id: 't1',
+          entity_type: 'CONTROL',
+          canonical_name: 'GDPR-07',
+          normalized_name: 'gdpr-07',
+          description: '',
+          domain: 'legal',
+          attributes: {},
+          confidence: 0.95,
+          extraction_status: 'EXTRACTED',
+          validation_status: 'VALIDATED',
+          document_ids: ['doc-jur'],
+          created_at: '2026-12-29T00:00:00Z',
+          updated_at: '2026-12-29T00:00:00Z',
+        },
+      ],
+      relationships: [],
+      jobs: [],
+      domains: [],
+    };
+    const finFiltered = {
+      ...baseKg,
+      stats: { ...baseKg.stats, counts: { entities: 2, relationships: 1, facts: 1, evidence: 1 } },
+      entities: [
+        baseKg.entities[0],
+        {
+          ...baseKg.entities[1],
+          id: 'ent-dora',
+          canonical_name: 'DORA-01',
+          normalized_name: 'dora-01',
+          document_ids: ['doc-fin'],
+        },
+      ],
+      relationships: [
+        {
+          id: 'rel-fin-1',
+          source_entity_id: 'ent-fin',
+          target_entity_id: 'ent-dora',
+          relationship_type: 'REFERENCES',
+          description: 'Relatório cita DORA-01',
+          confidence: 0.9,
+          validation_status: 'EXTRACTED',
+          source_document_id: 'doc-fin',
+        },
+      ],
+    };
+
+    const snapshot = sampleSnapshot({ knowledge_graph: baseKg });
+    const calledUrls: string[] = [];
+    mockFetch.mockImplementation(async (url: string) => {
+      calledUrls.push(url);
+      if (url.includes('/knowledge/statistics')) {
+        return { ok: true, json: async () => finFiltered };
+      }
+      return { ok: true, json: async () => snapshot };
+    });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Grafo de Conhecimento/i }));
+    await waitFor(() => expect(screen.getByTestId('kg-acl-filter-bar')).toBeTruthy());
+    expect(screen.getByText(/ACL ativa/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Filtrar grafo por grupo'), { target: { value: 'grp-fin' } });
+    await waitFor(() => expect(calledUrls.some((u) => u.includes('/knowledge/statistics?group_id=grp-fin'))).toBe(true));
+    await waitFor(() => expect(screen.getByText('DORA-01', { selector: 'text' })).toBeInTheDocument());
+    expect(screen.getByText('REFERENCES', { selector: 'text' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Filtrar grafo por documento'), { target: { value: 'doc-fin' } });
+    await waitFor(() => expect(calledUrls.some((u) => u.includes('/knowledge/statistics?group_id=grp-fin&document_id=doc-fin'))).toBe(true));
+  });
 });

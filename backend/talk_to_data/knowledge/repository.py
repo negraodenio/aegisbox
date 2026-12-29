@@ -837,6 +837,124 @@ class KnowledgeRepository:
             )
             return [self._serialize_row(r) for r in cur.fetchall() if r is not None]  # type: ignore[return-value]
 
+    def list_entity_document_ids(
+        self,
+        tenant_id: str,
+        entity_ids: list[str] | None = None,
+    ) -> dict[str, set[str]]:
+        """Map each entity_id to the set of source document_ids proving its visibility (relationships, facts, entity attrs)."""
+        tid = _require_tenant(tenant_id)
+        p = self._p()
+        filter_set = {str(eid) for eid in entity_ids} if entity_ids is not None else None
+        if filter_set is not None and not filter_set:
+            return {}
+        mapping: dict[str, set[str]] = {}
+
+        def _add(eid: Any, did: Any) -> None:
+            if not eid or not did:
+                return
+            seid, sdid = str(eid), str(did)
+            if filter_set is not None and seid not in filter_set:
+                return
+            mapping.setdefault(seid, set()).add(sdid)
+
+        with self._cursor(tid) as cur:
+            # 1. Relationships provenance
+            cur.execute(
+                f"SELECT source_entity_id, target_entity_id, source_document_id "
+                f"FROM {self._tbl('knowledge_relationships')} "
+                f"WHERE tenant_id = {p} AND source_document_id IS NOT NULL",
+                (tid,),
+            )
+            for row in cur.fetchall():
+                src = row["source_entity_id"] if isinstance(row, dict) else row[0]
+                tgt = row["target_entity_id"] if isinstance(row, dict) else row[1]
+                did = row["source_document_id"] if isinstance(row, dict) else row[2]
+                _add(src, did)
+                _add(tgt, did)
+
+            # 2. Facts provenance
+            cur.execute(
+                f"SELECT subject_entity_id, source_document_id "
+                f"FROM {self._tbl('knowledge_facts')} "
+                f"WHERE tenant_id = {p} AND source_document_id IS NOT NULL",
+                (tid,),
+            )
+            for row in cur.fetchall():
+                subj = row["subject_entity_id"] if isinstance(row, dict) else row[0]
+                did = row["source_document_id"] if isinstance(row, dict) else row[1]
+                _add(subj, did)
+
+            # 3. Direct document_id attribute on entity (e.g. DOCUMENT / CONTRACT node)
+            if filter_set is not None and self.backend == "postgresql":
+                cur.execute(
+                    f"SELECT id, attributes FROM {self._tbl('knowledge_entities')} "
+                    f"WHERE tenant_id = {p} AND id = ANY({p})",
+                    (tid, list(filter_set)),
+                )
+            else:
+                cur.execute(
+                    f"SELECT id, attributes FROM {self._tbl('knowledge_entities')} "
+                    f"WHERE tenant_id = {p}",
+                    (tid,),
+                )
+            for row in cur.fetchall():
+                eid = row["id"] if isinstance(row, dict) else row[0]
+                raw_attrs = row["attributes"] if isinstance(row, dict) else row[1]
+                attrs: dict[str, Any] = {}
+                if isinstance(raw_attrs, dict):
+                    attrs = raw_attrs
+                elif isinstance(raw_attrs, str) and raw_attrs.strip():
+                    try:
+                        parsed = json.loads(raw_attrs)
+                        if isinstance(parsed, dict):
+                            attrs = parsed
+                    except ValueError:
+                        attrs = {}
+                did = attrs.get("document_id")
+                if did:
+                    _add(eid, did)
+        return mapping
+
+    def count_facts_and_evidence_for_documents(
+        self,
+        tenant_id: str,
+        document_ids: set[str],
+    ) -> tuple[int, int]:
+        """Return (facts_count, evidence_count) strictly scoped to the provided document_ids."""
+        tid = _require_tenant(tenant_id)
+        clean_ids = sorted(str(d) for d in document_ids if d)
+        if not clean_ids:
+            return (0, 0)
+        p = self._p()
+        with self._cursor(tid) as cur:
+            if self.backend == "postgresql":
+                cur.execute(
+                    f"SELECT COUNT(*) AS cnt FROM {self._tbl('knowledge_facts')} WHERE tenant_id = {p} AND source_document_id = ANY({p})",
+                    (tid, clean_ids),
+                )
+                r1 = cur.fetchone()
+                cur.execute(
+                    f"SELECT COUNT(*) AS cnt FROM {self._tbl('knowledge_evidence')} WHERE tenant_id = {p} AND document_id = ANY({p})",
+                    (tid, clean_ids),
+                )
+                r2 = cur.fetchone()
+            else:
+                placeholders = ",".join([p] * len(clean_ids))
+                cur.execute(
+                    f"SELECT COUNT(*) AS cnt FROM {self._tbl('knowledge_facts')} WHERE tenant_id = {p} AND source_document_id IN ({placeholders})",
+                    (tid, *clean_ids),
+                )
+                r1 = cur.fetchone()
+                cur.execute(
+                    f"SELECT COUNT(*) AS cnt FROM {self._tbl('knowledge_evidence')} WHERE tenant_id = {p} AND document_id IN ({placeholders})",
+                    (tid, *clean_ids),
+                )
+                r2 = cur.fetchone()
+        facts_cnt = int(r1["cnt"] if isinstance(r1, dict) else r1[0]) if r1 else 0
+        ev_cnt = int(r2["cnt"] if isinstance(r2, dict) else r2[0]) if r2 else 0
+        return (facts_cnt, ev_cnt)
+
     def search_evidence_lexical(self, tenant_id: str, query: str, *, domain: str | None = None, limit: int = 12) -> list[dict[str, Any]]:
         tid = _require_tenant(tenant_id)
         clean_q = (query or "").strip()
@@ -1378,6 +1496,36 @@ class KnowledgeRepository:
                 (inactive_val, tid, document_id),
             )
             return int(cur.rowcount or 0)
+
+    def purge_document_knowledge(self, tenant_id: str, document_id: str) -> dict[str, int]:
+        """Hard-delete all adaptive ingestion, chunk, evidence, and graph rows for a document."""
+        tid = _require_tenant(tenant_id)
+        p = self._p()
+        targets = (
+            ("retrieval_chunks", "document_id"),
+            ("semantic_units", "document_id"),
+            ("ingestion_documents", "document_id"),
+            ("adaptive_ingestion_jobs", "document_id"),
+            ("knowledge_evidence", "document_id"),
+            ("knowledge_relationships", "source_document_id"),
+            ("knowledge_facts", "source_document_id"),
+            ("knowledge_versions", "document_id"),
+            ("knowledge_extraction_jobs", "document_id"),
+            ("document_intelligence_findings", "document_id"),
+            ("document_intelligence_jobs", "document_id"),
+        )
+        deleted: dict[str, int] = {}
+        with self._cursor(tid) as cur:
+            for tbl_name, col_name in targets:
+                try:
+                    cur.execute(
+                        f"DELETE FROM {self._tbl(tbl_name)} WHERE tenant_id = {p} AND {col_name} = {p}",
+                        (tid, document_id),
+                    )
+                    deleted[tbl_name] = int(cur.rowcount or 0)
+                except Exception:
+                    deleted[tbl_name] = 0
+        return deleted
 
     def get_active_chunks_by_document(self, tenant_id: str, document_id: str) -> list[dict[str, Any]]:
         tid = _require_tenant(tenant_id)

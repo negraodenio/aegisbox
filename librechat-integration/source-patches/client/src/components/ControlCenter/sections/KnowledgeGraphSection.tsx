@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { GitBranch, Network, Play, Search, CheckCircle2 } from 'lucide-react';
+import { GitBranch, Network, Play, Search, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import { Button } from '@librechat/client';
 import {
+  fetchKnowledgeGraph,
   formatTimestamp,
   runGraphRagSearch,
   runImpactAnalysis,
@@ -19,7 +20,11 @@ export default function KnowledgeGraphSection({
   data?: KnowledgeGraphData;
   onRefresh: () => Promise<void> | void;
 }) {
-  const [selectedEntityId, setSelectedEntityId] = useState(data?.entities?.[0]?.id || '');
+  const [scopedData, setScopedData] = useState<KnowledgeGraphData | null>(null);
+  const [groupFilter, setGroupFilter] = useState('');
+  const [documentFilter, setDocumentFilter] = useState('');
+  const viewData = scopedData ?? data;
+  const [selectedEntityId, setSelectedEntityId] = useState(viewData?.entities?.[0]?.id || '');
   const [depth, setDepth] = useState(2);
   const [graphView, setGraphView] = useState<{
     nodes: Array<{ id: string; entity_type: string; canonical_name: string; domain: string; validation_status: string; hop?: number }>;
@@ -32,7 +37,7 @@ export default function KnowledgeGraphSection({
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
 
-  if (!data || !data.available) {
+  if (!viewData || !viewData.available) {
     return (
       <div className="border-border-light bg-surface-secondary rounded-xl border p-6 text-sm" data-testid="section-knowledge-graph">
         Repositório de Grafo de Conhecimento indisponível nesta instância.
@@ -40,8 +45,84 @@ export default function KnowledgeGraphSection({
     );
   }
 
-  const stats = data.stats;
+  const stats = viewData.stats;
   const counts = stats?.counts || {};
+  const availableGroups = data?.available_groups || viewData.available_groups || [];
+  const allAvailableDocs = data?.available_documents || viewData.available_documents || [];
+  const filteredDocs = groupFilter
+    ? groupFilter === '__unassigned__'
+      ? allAvailableDocs.filter((d) => !d.group_id)
+      : allAvailableDocs.filter((d) => d.group_id === groupFilter)
+    : allAvailableDocs;
+
+  const applyScopeFilters = async (nextGroup: string, nextDoc: string) => {
+    setGroupFilter(nextGroup);
+    setDocumentFilter(nextDoc);
+    setBusy('filter');
+    setErr('');
+    try {
+      const res = await fetchKnowledgeGraph({
+        groupId: nextGroup || undefined,
+        documentId: nextDoc || undefined,
+      });
+      setScopedData(res);
+      setSelectedEntityId(res.entities?.[0]?.id || '');
+      if (nextGroup || nextDoc) {
+        const nodeIds = new Set((res.entities || []).slice(0, 14).map((e) => e.id));
+        const edges = (res.relationships || []).filter(
+          (r) => nodeIds.has(r.source_entity_id) && nodeIds.has(r.target_entity_id),
+        );
+        setGraphView({
+          nodes: (res.entities || []).slice(0, 14).map((e) => ({
+            id: e.id,
+            entity_type: e.entity_type,
+            canonical_name: e.canonical_name,
+            domain: e.domain,
+            validation_status: e.validation_status,
+            hop: 1,
+          })),
+          edges: edges.map((r) => ({
+            id: r.id,
+            source_entity_id: r.source_entity_id,
+            target_entity_id: r.target_entity_id,
+            relationship_type: r.relationship_type,
+            description: r.description,
+          })),
+        });
+      } else {
+        setGraphView(null);
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Erro ao filtrar grafo.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const handleShowVisibleOverview = () => {
+    const ents = (viewData.entities || []).slice(0, 14);
+    const nodeIds = new Set(ents.map((e) => e.id));
+    const edges = (viewData.relationships || []).filter(
+      (r) => nodeIds.has(r.source_entity_id) && nodeIds.has(r.target_entity_id),
+    );
+    setGraphView({
+      nodes: ents.map((e) => ({
+        id: e.id,
+        entity_type: e.entity_type,
+        canonical_name: e.canonical_name,
+        domain: e.domain,
+        validation_status: e.validation_status,
+        hop: 1,
+      })),
+      edges: edges.map((r) => ({
+        id: r.id,
+        source_entity_id: r.source_entity_id,
+        target_entity_id: r.target_entity_id,
+        relationship_type: r.relationship_type,
+        description: r.description,
+      })),
+    });
+  };
 
   const handleTraverse = async (eid: string, d = depth) => {
     if (!eid) return;
@@ -149,7 +230,7 @@ export default function KnowledgeGraphSection({
         <div className="border-border-light bg-surface-secondary rounded-xl border p-4">
           <div className="text-text-secondary text-xs">Por Extrair / Falhas</div>
           <div className="mt-1 text-2xl font-semibold">
-            {data.pending_extraction_count ?? 0} / {stats?.extraction_failures ?? 0}
+            {viewData.pending_extraction_count ?? 0} / {stats?.extraction_failures ?? 0}
           </div>
         </div>
         <div className="border-border-light bg-surface-secondary rounded-xl border p-4">
@@ -216,12 +297,67 @@ export default function KnowledgeGraphSection({
         )}
       </section>
 
+      {/* ACL-Scoped Filters by Department/Group and Document */}
+      <section className="border-border-light bg-surface-secondary rounded-xl border p-4" data-testid="kg-acl-filter-bar">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-700 dark:text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" /> ACL ativa · apenas documentos autorizados
+            </span>
+            <select
+              aria-label="Filtrar grafo por grupo"
+              value={groupFilter}
+              disabled={busy === 'filter'}
+              onChange={(e) => void applyScopeFilters(e.target.value, '')}
+              className="border-border-light bg-surface-primary rounded border px-2.5 py-1.5 text-xs"
+            >
+              <option value="">Todos os grupos autorizados</option>
+              <option value="__unassigned__">Corporativo geral (sem grupo)</option>
+              {availableGroups.map((grp) => (
+                <option key={grp.id} value={grp.id}>
+                  {grp.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filtrar grafo por documento"
+              value={documentFilter}
+              disabled={busy === 'filter'}
+              onChange={(e) => void applyScopeFilters(groupFilter, e.target.value)}
+              className="border-border-light bg-surface-primary max-w-[260px] rounded border px-2.5 py-1.5 text-xs"
+            >
+              <option value="">Todos os documentos autorizados ({filteredDocs.length})</option>
+              {filteredDocs.map((doc) => (
+                <option key={doc.id} value={doc.id}>
+                  {doc.name}
+                </option>
+              ))}
+            </select>
+            {(groupFilter || documentFilter) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy === 'filter'}
+                onClick={() => void applyScopeFilters('', '')}
+              >
+                <X className="h-3.5 w-3.5" /> Limpar filtros
+              </Button>
+            )}
+          </div>
+          {viewData.entities.length > 0 && (
+            <Button variant="outline" size="sm" onClick={handleShowVisibleOverview}>
+              <Network className="h-3.5 w-3.5" /> Ver subgrafo autorizado
+            </Button>
+          )}
+        </div>
+      </section>
+
       {/* Interactive Graph Explorer + Lightweight SVG Graph Visualizer */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="border-border-light bg-surface-secondary rounded-xl border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <Network className="h-4 w-4" /> Explorador de Entidades ({data.entities.length})
+              <Network className="h-4 w-4" /> Explorador de Entidades ({viewData.entities.length})
             </h2>
             <div className="flex items-center gap-1.5 text-xs">
               <span>Profundidade:</span>
@@ -253,7 +389,7 @@ export default function KnowledgeGraphSection({
                 </tr>
               </thead>
               <tbody>
-                {data.entities.slice(0, 30).map((ent) => {
+                {viewData.entities.slice(0, 30).map((ent) => {
                   const st = statusInfo(ent.validation_status.toLowerCase());
                   return (
                     <tr key={ent.id} className="border-border-light/50 border-b">
@@ -290,7 +426,7 @@ export default function KnowledgeGraphSection({
                     </tr>
                   );
                 })}
-                {data.entities.length === 0 && (
+                {viewData.entities.length === 0 && (
                   <tr>
                     <td colSpan={4} className="text-text-secondary py-6 text-center">
                       Nenhuma entidade extraída ainda. Execute a extração num documento pronto abaixo.
@@ -356,10 +492,12 @@ export default function KnowledgeGraphSection({
       {/* Extraction Jobs & Pending Documents */}
       <section className="border-border-light bg-surface-secondary rounded-xl border p-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">Trabalhos de Extração ({data.jobs.length})</h2>
-          {data.pending_documents && data.pending_documents.length > 0 && (
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <Network className="h-4 w-4" /> Grafo de Conhecimento ({viewData.jobs.length} trabalhos)
+          </h2>
+          {viewData.pending_documents && viewData.pending_documents.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {data.pending_documents.slice(0, 4).map((doc) => (
+              {viewData.pending_documents.slice(0, 4).map((doc) => (
                 <Button
                   key={doc.id}
                   size="sm"
@@ -385,7 +523,7 @@ export default function KnowledgeGraphSection({
               </tr>
             </thead>
             <tbody>
-              {data.jobs.slice(0, 12).map((job) => (
+              {viewData.jobs.slice(0, 12).map((job) => (
                 <tr key={job.id} className="border-border-light/50 border-b">
                   <td className="py-1.5 font-mono">{job.id}</td>
                   <td className="py-1.5 font-mono">{job.document_id.slice(0, 14)}</td>

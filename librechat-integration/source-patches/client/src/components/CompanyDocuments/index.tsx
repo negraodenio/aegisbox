@@ -49,9 +49,11 @@ import useLibrary from './useLibrary';
 import {
   ClientTemplateModal,
   CompareModal,
+  DepositToMemoryModal,
   DocumentEditorModal,
   DocumentStudioModal,
   ValidationModal,
+  VaultTransparencyModal,
   XrayModal,
 } from './Workspace';
 
@@ -87,6 +89,8 @@ export function CompanyLibrary({ userId }: { userId: string }) {
   const [compareOpen, setCompareOpen] = useState(initialAction === 'compare');
   const [validateDoc, setValidateDoc] = useState<CompanyDocument | null>(null);
   const [xrayDoc, setXrayDoc] = useState<CompanyDocument | null>(null);
+  const [depositDoc, setDepositDoc] = useState<CompanyDocument | null>(null);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [editDoc, setEditDoc] = useState<CompanyDocument | null>(null);
   const [templateDoc, setTemplateDoc] = useState<CompanyDocument | null>(null);
   const { access, documents, upload, retry, remove, download } = library;
@@ -250,6 +254,10 @@ export function CompanyLibrary({ userId }: { userId: string }) {
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={() => setPrivacyOpen(true)}>
+            <ShieldCheck className="size-4 text-emerald-600" aria-hidden="true" />
+            A minha privacidade
+          </Button>
           <Button variant="outline" size="sm" onClick={() => setCompareOpen(true)}>
             <GitCompare className="size-4" aria-hidden="true" />
             Comparar
@@ -643,6 +651,23 @@ export function CompanyLibrary({ userId }: { userId: string }) {
                                 {humanizeSector(document.sector)}
                               </span>
                             )}
+                            {!isReference && !isPersonal && document.group_name && (
+                              <span
+                                data-testid="doc-group-badge"
+                                className="border-indigo-200 bg-indigo-50/70 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200 rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                              >
+                                {document.group_name}
+                              </span>
+                            )}
+                            {!isReference && !isPersonal && document.deposited_by && (
+                              <span
+                                data-testid="doc-deposited-badge"
+                                title={document.deposited_source_sha256 ? `SHA-256: ${document.deposited_source_sha256}` : undefined}
+                                className="border-emerald-200 bg-emerald-50/70 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200 rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                              >
+                                Depositado · SHA-256
+                              </span>
+                            )}
                           </div>
                           <div className="text-text-secondary mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                             <span>
@@ -722,6 +747,17 @@ export function CompanyLibrary({ userId }: { userId: string }) {
                                   Preencher
                                 </Button>
                               )}
+                              {isPersonal && document.is_owner && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`Depositar na memória ${document.name}`}
+                                  onClick={() => setDepositDoc(document)}
+                                >
+                                  <Building2 className="size-4" aria-hidden="true" />
+                                  Depositar na memória
+                                </Button>
+                              )}
                             </>
                           )}
                           <Button
@@ -785,7 +821,13 @@ export function CompanyLibrary({ userId }: { userId: string }) {
           onOpenValidate={(target) => setValidateDoc(target)}
         />
       )}
-      {validateDoc && <ValidationModal doc={validateDoc} onClose={() => setValidateDoc(null)} />}
+      {validateDoc && (
+        <ValidationModal
+          doc={validateDoc}
+          onClose={() => setValidateDoc(null)}
+          onUpdated={() => void documents.refetch()}
+        />
+      )}
       {editDoc && (
         <DocumentEditorModal
           doc={editDoc}
@@ -809,6 +851,14 @@ export function CompanyLibrary({ userId }: { userId: string }) {
         />
       )}
       {compareOpen && <CompareModal docs={rows} onClose={() => setCompareOpen(false)} />}
+      {privacyOpen && <VaultTransparencyModal onClose={() => setPrivacyOpen(false)} />}
+      {depositDoc && (
+        <DepositToMemoryModal
+          doc={depositDoc}
+          onClose={() => setDepositDoc(null)}
+          onDeposited={() => void documents.refetch()}
+        />
+      )}
       {(canManage || Boolean(deleteDocument?.is_owner)) && deleteDocument && (
         <OGDialog
           open

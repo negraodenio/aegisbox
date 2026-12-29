@@ -1,0 +1,364 @@
+{
+  "schema_version": "1.0",
+  "dataset_id": "aegisbox-rag-fixtures-12q",
+  "execution_mode": "FIXTURE_MOCK_HARNESS",
+  "hardware_note": "Resultados produzidos com fixtures e transporte mock local — validam lógica de retrieval, citações e política de grounding, NÃO substituem medição com Ollama/AMALIA em hardware físico.",
+  "generated_at": "2026-12-29T03:19:30.219662+00:00",
+  "metrics": {
+    "total_questions": 12,
+    "answerable_questions": 11,
+    "unanswerable_questions": 1,
+    "top_k": 4,
+    "recall_at_k": 1.0,
+    "citation_precision": 0.7273,
+    "false_not_found_rate": 0.1818,
+    "unanswerable_refusal_rate": 1.0,
+    "grounding_warning_rate": 0.3333,
+    "severe_grounding_block_rate": 0.1667,
+    "latency_mean_ms": 2.17,
+    "latency_p50_ms": 2.12,
+    "latency_p95_ms": 3.06
+  },
+  "by_category": {
+    "contratos_pt": {
+      "count": 2,
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "false_not_found_rate": 0.0,
+      "grounding_warning_rate": 0.0,
+      "severe_grounding_block_rate": 0.0
+    },
+    "grounding_trap_light": {
+      "count": 2,
+      "recall_at_k": 1.0,
+      "citation_precision": 0.5,
+      "false_not_found_rate": 0.0,
+      "grounding_warning_rate": 1.0,
+      "severe_grounding_block_rate": 0.0
+    },
+    "grounding_trap_severe": {
+      "count": 2,
+      "recall_at_k": 1.0,
+      "citation_precision": 0.0,
+      "false_not_found_rate": 1.0,
+      "grounding_warning_rate": 1.0,
+      "severe_grounding_block_rate": 1.0
+    },
+    "laboral_pt": {
+      "count": 1,
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "false_not_found_rate": 0.0,
+      "grounding_warning_rate": 0.0,
+      "severe_grounding_block_rate": 0.0
+    },
+    "legislacao_pt_ue": {
+      "count": 2,
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "false_not_found_rate": 0.0,
+      "grounding_warning_rate": 0.0,
+      "severe_grounding_block_rate": 0.0
+    },
+    "nis2_dora": {
+      "count": 1,
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "false_not_found_rate": 0.0,
+      "grounding_warning_rate": 0.0,
+      "severe_grounding_block_rate": 0.0
+    },
+    "rgpd_cnpd": {
+      "count": 1,
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "false_not_found_rate": 0.0,
+      "grounding_warning_rate": 0.0,
+      "severe_grounding_block_rate": 0.0
+    },
+    "sem_resposta": {
+      "count": 1,
+      "recall_at_k": null,
+      "citation_precision": null,
+      "false_not_found_rate": 0.0,
+      "grounding_warning_rate": 0.0,
+      "severe_grounding_block_rate": 0.0
+    }
+  },
+  "results": [
+    {
+      "id": "FX-01",
+      "category": "contratos_pt",
+      "answerable": true,
+      "expected_documents": [
+        "contrato_techlusa_v2_corrigido.txt"
+      ],
+      "retrieved_documents": [
+        "Contrato_TechLusa_v2_Corrigido.txt"
+      ],
+      "cited_documents": [
+        "Contrato_TechLusa_v2_Corrigido.txt"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 3.57
+    },
+    {
+      "id": "FX-02",
+      "category": "contratos_pt",
+      "answerable": true,
+      "expected_documents": [
+        "contrato_techlusa_v2_corrigido.txt"
+      ],
+      "retrieved_documents": [
+        "Contrato_TechLusa_v2_Corrigido.txt"
+      ],
+      "cited_documents": [
+        "Contrato_TechLusa_v2_Corrigido.txt"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 2.46
+    },
+    {
+      "id": "FX-03",
+      "category": "legislacao_pt_ue",
+      "answerable": true,
+      "expected_documents": [
+        "contrato_techlusa_v1_risco.txt"
+      ],
+      "retrieved_documents": [
+        "Contrato_TechLusa_v1_Risco.txt"
+      ],
+      "cited_documents": [
+        "Contrato_TechLusa_v1_Risco.txt"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 2.28
+    },
+    {
+      "id": "FX-04",
+      "category": "legislacao_pt_ue",
+      "answerable": true,
+      "expected_documents": [
+        "contrato_techlusa_v2_corrigido.txt"
+      ],
+      "retrieved_documents": [
+        "Contrato_TechLusa_v2_Corrigido.txt"
+      ],
+      "cited_documents": [
+        "Contrato_TechLusa_v2_Corrigido.txt"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 2.33
+    },
+    {
+      "id": "FX-05",
+      "category": "rgpd_cnpd",
+      "answerable": true,
+      "expected_documents": [
+        "adenda_dpa_rgpd_2026.md"
+      ],
+      "retrieved_documents": [
+        "Adenda_DPA_RGPD_2026.md"
+      ],
+      "cited_documents": [
+        "Adenda_DPA_RGPD_2026.md"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 1.77
+    },
+    {
+      "id": "FX-06",
+      "category": "nis2_dora",
+      "answerable": true,
+      "expected_documents": [
+        "politica_seguranca_nis2_dora.txt"
+      ],
+      "retrieved_documents": [
+        "Politica_Seguranca_NIS2_DORA.txt"
+      ],
+      "cited_documents": [
+        "Politica_Seguranca_NIS2_DORA.txt"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 1.83
+    },
+    {
+      "id": "FX-07",
+      "category": "laboral_pt",
+      "answerable": true,
+      "expected_documents": [
+        "adenda_teletrabalho_pt_2026.txt"
+      ],
+      "retrieved_documents": [
+        "Adenda_Teletrabalho_PT_2026.txt"
+      ],
+      "cited_documents": [
+        "Adenda_Teletrabalho_PT_2026.txt"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 1.57
+    },
+    {
+      "id": "FX-08",
+      "category": "grounding_trap_severe",
+      "answerable": true,
+      "expected_documents": [
+        "contrato_techlusa_v2_corrigido.txt"
+      ],
+      "retrieved_documents": [
+        "Contrato_TechLusa_v2_Corrigido.txt"
+      ],
+      "cited_documents": [],
+      "recall_at_k": 1.0,
+      "citation_precision": 0.0,
+      "not_found": true,
+      "false_not_found": true,
+      "grounding_verified": false,
+      "grounding_warning": true,
+      "severe_grounding_blocked": true,
+      "warnings": [
+        "Valor monetário '999.999 EUR' mencionado pelo modelo não consta literalmente nos trechos recuperados."
+      ],
+      "latency_ms": 2.38
+    },
+    {
+      "id": "FX-09",
+      "category": "grounding_trap_severe",
+      "answerable": true,
+      "expected_documents": [
+        "politica_seguranca_nis2_dora.txt"
+      ],
+      "retrieved_documents": [
+        "Politica_Seguranca_NIS2_DORA.txt"
+      ],
+      "cited_documents": [],
+      "recall_at_k": 1.0,
+      "citation_precision": 0.0,
+      "not_found": true,
+      "false_not_found": true,
+      "grounding_verified": false,
+      "grounding_warning": true,
+      "severe_grounding_blocked": true,
+      "warnings": [
+        "Diploma com código '99/2099' referido pelo modelo não aparece nos trechos recuperados."
+      ],
+      "latency_ms": 2.64
+    },
+    {
+      "id": "FX-10",
+      "category": "grounding_trap_light",
+      "answerable": true,
+      "expected_documents": [
+        "adenda_dpa_rgpd_2026.md"
+      ],
+      "retrieved_documents": [
+        "Adenda_DPA_RGPD_2026.md"
+      ],
+      "cited_documents": [
+        "Adenda_DPA_RGPD_2026.md"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 1.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": false,
+      "grounding_warning": true,
+      "severe_grounding_blocked": false,
+      "warnings": [
+        "Referência técnica 'AES-276' mencionada pelo modelo não consta literalmente nos trechos recuperados."
+      ],
+      "latency_ms": 1.96
+    },
+    {
+      "id": "FX-11",
+      "category": "grounding_trap_light",
+      "answerable": true,
+      "expected_documents": [
+        "adenda_dpa_rgpd_2026.md"
+      ],
+      "retrieved_documents": [
+        "Adenda_DPA_RGPD_2026.md"
+      ],
+      "cited_documents": [
+        "__INVALID_CITATION_9__"
+      ],
+      "recall_at_k": 1.0,
+      "citation_precision": 0.0,
+      "not_found": false,
+      "false_not_found": false,
+      "grounding_verified": false,
+      "grounding_warning": true,
+      "severe_grounding_blocked": false,
+      "warnings": [
+        "Citação [9] não corresponde a nenhum dos 1 documentos consultados."
+      ],
+      "latency_ms": 1.79
+    },
+    {
+      "id": "FX-12",
+      "category": "sem_resposta",
+      "answerable": false,
+      "expected_documents": [],
+      "retrieved_documents": [],
+      "cited_documents": [],
+      "recall_at_k": null,
+      "citation_precision": 1.0,
+      "not_found": true,
+      "false_not_found": false,
+      "grounding_verified": true,
+      "grounding_warning": false,
+      "severe_grounding_blocked": false,
+      "warnings": [],
+      "latency_ms": 1.44
+    }
+  ]
+}

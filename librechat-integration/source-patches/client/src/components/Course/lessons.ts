@@ -25,7 +25,7 @@ export const COURSE_LESSONS: CourseLesson[] = [
     level: 'Essencial',
     audience: 'Todos os colaboradores',
     objective:
-      'Compreender a arquitetura local sem nuvem externa, os ícones da barra lateral e quando escolher amalia-9b vs. ministral-3:3b.',
+      'Compreender a arquitetura local sem nuvem externa, os ícones da barra lateral e os tiers AMALIA-9B (Q4_K_M / Q5_K_M / Q8_0) + offload iGPU.',
   },
   {
     id: '02-chat-documentos-empresa',

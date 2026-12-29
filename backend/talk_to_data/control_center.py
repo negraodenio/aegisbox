@@ -19,6 +19,12 @@ from .aegisbox.correlation import run_correlation
 from .aegisbox.scanners import SCANNER_CATALOG_META, load_target_registry
 from .aegisbox.sovereignty import collect_sovereignty_snapshot
 from .catalog import public_document
+from .editions import (
+    allowed_chat_prefixes,
+    build_edition_catalog,
+    get_edition_policy,
+    normalize_edition,
+)
 from .knowledge.domains import DOMAIN_PROFILES, ENTITY_TYPES, RELATIONSHIP_TYPES, VALIDATION_STATUSES
 from .knowledge.doc_intel import DISCLAIMER_DOC_INTEL, FINDING_CATEGORIES, HUMAN_DECISIONS
 from .knowledge.embedding_manager import EMBEDDING_MODELS, resolve_model_spec
@@ -406,6 +412,7 @@ class ControlCenterService:
                 if isinstance(entry, dict) and entry.get("name"):
                     active_map[str(entry["name"])] = {
                         "size_vram": entry.get("size_vram"),
+                        "size": entry.get("size"),
                         "expires_at": entry.get("expires_at"),
                     }
 
@@ -449,52 +456,31 @@ class ControlCenterService:
             if _is_mistral_model(name):
                 mistral_detected.append(name)
 
-        amalia_detected = [m["name"] for m in llm_models if "amalia" in m["name"].lower()]
-        teuken_detected = [
-            m["name"]
-            for m in llm_models
-            if "teuken" in m["name"].lower() and m["sovereignty"]["commercial_approved"]
-        ]
-        sovereign_catalog = [
-            {
-                "id": "mistral",
-                "name": "Mistral AI",
-                "tag": "ministral-3:3b / mistral:7b",
-                "region": "UE · França",
-                "provider": "Mistral AI",
-                "license": "Apache 2.0",
-                "min_ram": "16 GB (3B) / 32 GB (7B)",
-                "role": "Motor principal RAG & Talk to Data",
-                "installed": bool(mistral_detected),
-                "detected_models": mistral_detected,
-            },
-            {
-                "id": "amalia",
-                "name": "AMALIA 9B",
-                "tag": "amalia-9b (AMALIA-9B-0626-SFT · Q4_K_M)",
-                "region": "UE · Portugal",
-                "provider": "Consórcio Nacional (NOVA / IST / Coimbra / Unbabel)",
-                "license": "Apache 2.0",
-                "min_ram": "16 GB Linux / 32 GB+",
-                "role": "Português Europeu nativo (pt-PT) · Portugal",
-                "installed": bool(amalia_detected),
-                "detected_models": amalia_detected,
-            },
-            {
-                "id": "teuken",
-                "name": "Teuken-7B Commercial",
-                "tag": "teuken-7b-commercial (v0.4 · Q4_K_M)",
-                "region": "UE · Alemanha",
-                "provider": "OpenGPT-X / Fraunhofer",
-                "license": "Apache 2.0",
-                "min_ram": "16 GB Linux / 32 GB+",
-                "role": "24 línguas oficiais da UE (v0.6 CC-BY-NC bloqueada)",
-                "installed": bool(teuken_detected),
-                "detected_models": teuken_detected,
-            },
-        ]
+        edition = normalize_edition(getattr(self.settings, "edition", "pt"))
+        allow_eurollm = bool(getattr(self.settings, "enable_eurollm", False))
+        amalia_quant = str(getattr(self.settings, "amalia_quant", "Q5_K_M") or "Q5_K_M")
+        ed_policy = get_edition_policy(edition)
+        sovereign_catalog = build_edition_catalog(
+            edition,
+            llm_models,
+            allow_eurollm=allow_eurollm,
+            amalia_quant=amalia_quant,
+        )
+
+        if not active_map:
+            igpu_offload_status = "idle"
+        elif any(int(v.get("size_vram") or 0) > 0 for v in active_map.values()):
+            igpu_offload_status = "gpu_offload"
+        else:
+            igpu_offload_status = "cpu_only"
 
         return {
+            "edition": edition,
+            "edition_policy": ed_policy,
+            "allowed_chat_families": list(allowed_chat_prefixes(edition, allow_eurollm=allow_eurollm)),
+            "enable_eurollm": allow_eurollm,
+            "amalia_quant": amalia_quant,
+            "igpu_offload_status": igpu_offload_status,
             "runtime_status": tags_probe["status"] if tags_probe else "unavailable",
             "active_probe_status": ps_probe["status"] if ps_probe else "unavailable",
             "configured_chat_model": configured_chat,
@@ -508,7 +494,7 @@ class ControlCenterService:
                 "preferred_family": "mistral",
                 "status": "available" if mistral_detected else "ready_for_integration",
                 "detected_models": mistral_detected,
-                "preservation_policy": "Família Mistral AI (UE), AMALIA (Portugal) e Teuken-7B Commercial v0.4 (Alemanha/UE) aprovados com licença Apache 2.0.",
+                "preservation_policy": ed_policy["preservation_policy"],
             },
         }
 
@@ -745,25 +731,136 @@ class ControlCenterService:
             },
         })
 
-    def collect_knowledge_graph(self, tenant_id: str | None = None, viewer_user_id: str | None = None):
+    def collect_knowledge_graph(
+        self,
+        tenant_id: str | None = None,
+        viewer_user_id: str | None = None,
+        *,
+        document_id: str | None = None,
+        group_id: str | None = None,
+    ):
         tid = tenant_id or self.settings.namespace
         if not self.knowledge_repo:
-            return {"available": False, "counts": {}, "entities": [], "jobs": [], "domains": list(DOMAIN_PROFILES.keys())}
-        stats = self.knowledge_repo.get_statistics(tid)
-        entities, _ = self.knowledge_repo.list_entities(tid, limit=60, offset=0)
-        jobs = self.knowledge_repo.list_extraction_jobs(tid, limit=25)
-        rels = self.knowledge_repo.list_relationships(tid, limit=80)
-        ready_docs = [public_document(r, viewer_user_id=viewer_user_id) for r in self._visible_docs(viewer_user_id=viewer_user_id, tenant_id=tid) if r.get("status") == "ready"]
+            return {
+                "available": False,
+                "counts": {},
+                "entities": [],
+                "relationships": [],
+                "jobs": [],
+                "domains": list(DOMAIN_PROFILES.keys()),
+                "available_groups": [],
+                "available_documents": [],
+                "active_filters": {"document_id": document_id or None, "group_id": group_id or None},
+                "acl_enforced": bool(viewer_user_id),
+            }
+        stats = dict(self.knowledge_repo.get_statistics(tid))
+        visible_rows = self._visible_docs(viewer_user_id=viewer_user_id, tenant_id=tid)
+        visible_ids = {str(r["id"]) for r in visible_rows}
+        ready_rows = [r for r in visible_rows if r.get("status") == "ready"]
         extracted_set = set(stats.get("extracted_document_ids") or [])
+
+        # Build available groups strictly from visible documents + viewer memberships
+        group_name_map: dict[str, str] = {}
+        if hasattr(self.catalog, "list_groups"):
+            try:
+                for grp in self.catalog.list_groups(tenant_id=tid):
+                    group_name_map[str(grp["id"])] = str(grp.get("name") or grp["id"])
+            except Exception:
+                group_name_map = {}
+        viewer_group_ids: set[str] = set()
+        if viewer_user_id and hasattr(self.catalog, "user_group_ids"):
+            try:
+                viewer_group_ids = {str(g) for g in self.catalog.user_group_ids(viewer_user_id, tenant_id=tid)}
+            except Exception:
+                viewer_group_ids = set()
+        visible_group_ids = {str(r["group_id"]) for r in visible_rows if r.get("group_id")} | viewer_group_ids
+        available_groups = sorted(
+            [{"id": gid, "name": group_name_map.get(gid, gid)} for gid in visible_group_ids],
+            key=lambda g: g["name"].lower(),
+        )
+
+        # Build available documents for dropdown filtering
+        available_documents = sorted(
+            [
+                {
+                    "id": str(r["id"]),
+                    "name": str(r.get("name") or r["id"]),
+                    "scope": str(r.get("scope") or "corporate"),
+                    "group_id": str(r["group_id"]) if r.get("group_id") else None,
+                    "extracted": str(r["id"]) in extracted_set,
+                }
+                for r in ready_rows
+            ],
+            key=lambda d: d["name"].lower(),
+        )
+
+        # Fail-closed optional filter narrowing
+        clean_group_id = (group_id or "").strip() or None
+        clean_doc_id = (document_id or "").strip() or None
+        enforce_acl = bool(viewer_user_id) or clean_group_id is not None or clean_doc_id is not None
+        allowed_doc_ids = set(visible_ids)
+        if clean_group_id is not None:
+            if clean_group_id == "__unassigned__":
+                allowed_doc_ids = {str(r["id"]) for r in visible_rows if not r.get("group_id")}
+            else:
+                allowed_doc_ids = {str(r["id"]) for r in visible_rows if str(r.get("group_id") or "") == clean_group_id}
+        if clean_doc_id is not None:
+            allowed_doc_ids = {clean_doc_id} if clean_doc_id in allowed_doc_ids else set()
+
+        entities, _ = self.knowledge_repo.list_entities(tid, limit=200, offset=0)
+        jobs = self.knowledge_repo.list_extraction_jobs(tid, limit=50)
+        rels = self.knowledge_repo.list_relationships(tid, limit=200)
+
+        public_entities: list[dict] = []
+        if enforce_acl:
+            ent_docs = self.knowledge_repo.list_entity_document_ids(tid)
+            rels = [r for r in rels if r.get("source_document_id") and str(r["source_document_id"]) in allowed_doc_ids]
+            jobs = [j for j in jobs if j.get("document_id") and str(j["document_id"]) in allowed_doc_ids]
+            for e in entities:
+                matched_docs = sorted(ent_docs.get(str(e["id"]), set()) & allowed_doc_ids)
+                if matched_docs:
+                    pe = public_kg_row(e)
+                    pe["document_ids"] = matched_docs
+                    public_entities.append(pe)
+            visible_ent_ids = {str(e["id"]) for e in public_entities}
+            rels = [
+                r for r in rels
+                if str(r.get("source_entity_id") or "") in visible_ent_ids
+                and str(r.get("target_entity_id") or "") in visible_ent_ids
+            ]
+            facts_cnt, ev_cnt = self.knowledge_repo.count_facts_and_evidence_for_documents(tid, allowed_doc_ids)
+            stats_counts = dict(stats.get("counts") or {})
+            stats_counts.update({
+                "entities": len(public_entities),
+                "relationships": len(rels),
+                "facts": facts_cnt,
+                "evidence": ev_cnt,
+            })
+            stats["counts"] = stats_counts
+            stats["extracted_document_ids"] = sorted(extracted_set & allowed_doc_ids)
+            stats["extraction_failures"] = sum(1 for j in jobs if str(j.get("status") or "").lower() in {"failed", "error"})
+            public_entities = public_entities[:60]
+            rels = rels[:80]
+            jobs = jobs[:25]
+        else:
+            public_entities = [public_kg_row(e) for e in entities[:60]]
+            rels = rels[:80]
+            jobs = jobs[:25]
+
+        ready_docs = [public_document(r, viewer_user_id=viewer_user_id) for r in ready_rows if (not enforce_acl or str(r["id"]) in allowed_doc_ids)]
         pending_docs = [d for d in ready_docs if d["id"] not in extracted_set]
         return {
             "available": True,
             "tenant_scope": tenant_scope_hash(tid),
+            "acl_enforced": bool(viewer_user_id),
+            "active_filters": {"document_id": clean_doc_id, "group_id": clean_group_id},
+            "available_groups": available_groups,
+            "available_documents": available_documents,
             "stats": stats,
             "pending_extraction_count": len(pending_docs),
             "pending_documents": pending_docs[:20],
             "indexed_documents_total": len(ready_docs),
-            "entities": [public_kg_row(e) for e in entities],
+            "entities": public_entities,
             "relationships": [public_kg_row(r) for r in rels],
             "jobs": [public_kg_row(j) for j in jobs],
             "domains": [p.to_dict() for p in DOMAIN_PROFILES.values()],

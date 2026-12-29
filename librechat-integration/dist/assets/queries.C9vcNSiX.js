@@ -1,1 +1,0 @@
-import{o as e}from"./tanstack-vendor.PF7nxrTx.js";import{Tp as t,lm as n}from"./chat-boot.BneQx5F5.js";var r=(r,i)=>e([t.insights,r],()=>n.getInsights(r),{keepPreviousData:!0,refetchOnWindowFocus:!1,...i}),i=(r,i)=>e([t.insightsAccess,r??`anonymous`],()=>n.getInsightsAccess(),{retry:!1,staleTime:6e4,refetchOnWindowFocus:!1,...i});export{r as n,i as t};

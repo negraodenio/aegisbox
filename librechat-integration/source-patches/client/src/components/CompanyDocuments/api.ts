@@ -14,6 +14,11 @@ export interface CompanyDocument {
   version_number?: number;
   sector?: string | null;
   classification?: string | null;
+  group_id?: string | null;
+  group_name?: string | null;
+  deposited_by?: string | null;
+  deposited_at?: string | null;
+  deposited_source_sha256?: string | null;
   error?: string | null;
   created_at: string;
   updated_at: string;
@@ -69,6 +74,52 @@ export interface CompanyAccess {
   chat_url: string;
 }
 
+export interface PiiScanFinding {
+  type: string;
+  label: string;
+  severity: string;
+  count: number;
+  masked_samples: string[];
+}
+
+export interface PiiScanResult {
+  has_pii: boolean;
+  total_matches: number;
+  summary: string;
+  findings: PiiScanFinding[];
+  scanner_mode: string;
+}
+
+export interface VaultTransparencyResponse {
+  user_role: string;
+  personal_documents_count: number;
+  deposited_corporate_count: number;
+  groups: Array<{ id: string; name: string }>;
+  what_company_cannot_see: string[];
+  what_company_sees: string[];
+  your_rights: string[];
+  backup_window_note: string;
+}
+
+export interface DepositPreviewResponse {
+  document_id: string;
+  name: string;
+  content_sha256: string;
+  preview_excerpt: string;
+  pii_scan: PiiScanResult;
+  available_groups: Array<{ id: string; name: string }>;
+  requires_explicit_confirmation: boolean;
+}
+
+export interface DepositResponse {
+  corporate_document: CompanyDocument;
+  source_sha256: string;
+  deposited_by: string;
+  deposited_at: string;
+  pii_scan: PiiScanResult;
+  removed_from_vault: boolean;
+}
+
 export interface DocumentsResponse {
   documents: CompanyDocument[];
   total: number;
@@ -114,7 +165,38 @@ export interface ValidationFinding {
   confidence: number;
   proposed_correction: string;
   validation_status: string;
+  reviewer_id?: string | null;
+  reviewed_at?: string | null;
+  review_note?: string | null;
   source_references?: string[];
+}
+
+export interface AppliedCorrectionRecord {
+  finding_id: string;
+  section_reference: string;
+  category: string;
+  mode: string;
+  accepted_by: string;
+  accepted_at?: string | null;
+  summary: string;
+}
+
+export interface ApplyCorrectionsResponse {
+  document: CompanyDocument;
+  previous_version: number;
+  version_number: number;
+  versions: DocumentVersionInfo[];
+  applied_count: number;
+  applied_findings: AppliedCorrectionRecord[];
+  diff_summary: { added: number; removed: number; modified: number; unchanged: number };
+  clause_diffs: ClauseDiffItem[];
+  redline_download_url: string;
+  audit: {
+    applied_by: string;
+    applied_at: string;
+    job_id: string;
+    accepted_by: string[];
+  };
 }
 
 export interface ValidationReferenceLink {
@@ -155,6 +237,24 @@ export interface StudioFramework {
   id: string;
   name: string;
   authority: string;
+  clause_version?: string;
+  clause_updated_at?: string;
+  clause_revision_note?: string;
+}
+
+export interface ClauseVersionMeta {
+  framework_id: string;
+  name: string;
+  version: string;
+  updated_at: string;
+  revision_note: string;
+}
+
+export interface ReferenceAnnexItem {
+  name: string;
+  scope: string;
+  page?: number | null;
+  excerpt: string;
 }
 
 export interface TemplatesCatalogResponse {
@@ -209,6 +309,12 @@ export interface GenerateDraftPayload {
   counterparty?: string;
   objective?: string;
   duration_or_value?: string;
+  vigencia?: string;
+  pre_aviso?: string;
+  valor?: string;
+  limite_responsabilidade?: string;
+  foro?: string;
+  prazo_sanacao?: string;
   extra_notes?: string;
   frameworks?: string[];
   reference_doc_ids?: string[];
@@ -223,7 +329,20 @@ export interface GenerateDraftResponse {
   suggested_filename: string;
   suggested_docx_filename: string;
   frameworks: string[];
+  clause_versions?: ClauseVersionMeta[];
+  unfilled_placeholders?: string[];
+  ready_for_final_export?: boolean;
   ai_refined: boolean;
+  ai_refinement_status?: 'not_requested' | 'accepted' | 'rejected' | 'unavailable' | string;
+  ai_refinement_reasons?: string[];
+  ai_refinement_num_ctx?: number;
+  ai_sections_refined?: number;
+  ai_proposed_content?: string | null;
+  ai_proposed_diff?: ClauseDiffItem[] | null;
+  reference_count?: number;
+  reference_annex_title?: string | null;
+  reference_annex_markdown?: string | null;
+  reference_items?: ReferenceAnnexItem[];
   content: string;
   disclaimer: string;
   saved_document?: CompanyDocument | null;
@@ -275,10 +394,13 @@ export const companyApi = {
   me: (signal?: AbortSignal) => json<CompanyAccess>('/me', { signal, cache: 'no-store' }),
   documents: (signal?: AbortSignal) =>
     json<DocumentsResponse>('/documents', { signal, cache: 'no-store' }),
-  upload: (files: File[], signal: AbortSignal, scope?: DocumentScope) => {
+  upload: (files: File[], signal: AbortSignal, scope?: DocumentScope, groupId?: string) => {
     const body = new FormData();
     if (scope) {
       body.append('scope', scope);
+    }
+    if (groupId) {
+      body.append('group_id', groupId);
     }
     files.forEach((file) => body.append('files', file));
     // O browser tem de gerar o boundary multipart; não fixar Content-Type.
@@ -313,6 +435,45 @@ export const companyApi = {
       body: JSON.stringify({ review_type: reviewType }),
       signal,
     }),
+  decideFinding: (
+    findingId: string,
+    decision: 'ACCEPTED' | 'REJECTED' | 'DEFERRED' | 'PENDING_REVIEW',
+    note?: string,
+    signal?: AbortSignal,
+  ) =>
+    json<{ finding: ValidationFinding }>(
+      `/document-intelligence/findings/${encodeURIComponent(findingId)}/decision`,
+      {
+        method: 'POST',
+        headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision, note: note || undefined }),
+        signal,
+      },
+    ),
+  applyCorrections: (
+    documentId: string,
+    payload: { job_id?: string; finding_ids?: string[]; change_note?: string } = {},
+    signal?: AbortSignal,
+  ) =>
+    json<ApplyCorrectionsResponse>(`${documentPath(documentId)}/apply-corrections`, {
+      method: 'POST',
+      headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  downloadVersionRedlineDocx: async (
+    documentId: string,
+    versionNumber: number,
+    againstVersion?: number,
+    signal?: AbortSignal,
+  ) => {
+    const qs = againstVersion ? `?against=${encodeURIComponent(String(againstVersion))}` : '';
+    const result = await response(
+      `${documentPath(documentId)}/versions/${encodeURIComponent(String(versionNumber))}/redline-docx${qs}`,
+      { signal },
+    );
+    return result.blob();
+  },
   xray: (id: string, signal?: AbortSignal) =>
     json<DocumentXrayResponse>(`${documentPath(id)}/xray`, { signal, cache: 'no-store' }),
   downloadValidationReport: async (
@@ -350,20 +511,38 @@ export const companyApi = {
       body: JSON.stringify(payload),
       signal,
     }),
-  exportDocx: async (title: string, content: string, signal?: AbortSignal) => {
+  exportDocx: async (
+    title: string,
+    content: string,
+    signal?: AbortSignal,
+    exportMode?: 'draft' | 'final',
+  ) => {
+    const body: Record<string, string> = { title, content };
+    if (exportMode) {
+      body.export_mode = exportMode;
+    }
     const result = await response('/documents/export-docx', {
       method: 'POST',
       headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, content }),
+      body: JSON.stringify(body),
       signal,
     });
     return result.blob();
   },
-  exportPdf: async (title: string, content: string, signal?: AbortSignal) => {
+  exportPdf: async (
+    title: string,
+    content: string,
+    signal?: AbortSignal,
+    exportMode?: 'draft' | 'final',
+  ) => {
+    const body: Record<string, string> = { title, content };
+    if (exportMode) {
+      body.export_mode = exportMode;
+    }
     const result = await response('/documents/export-pdf', {
       method: 'POST',
       headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, content }),
+      body: JSON.stringify(body),
       signal,
     });
     return result.blob();
@@ -429,6 +608,25 @@ export const companyApi = {
         signal,
       },
     ),
+  vaultTransparency: (signal?: AbortSignal) =>
+    json<VaultTransparencyResponse>('/vault/transparency', { signal, cache: 'no-store' }),
+  depositPreview: (id: string, signal?: AbortSignal) =>
+    json<DepositPreviewResponse>(`${documentPath(id)}/deposit-preview`, {
+      method: 'POST',
+      headers: mutationHeaders,
+      signal,
+    }),
+  depositToMemory: (
+    id: string,
+    payload: { confirmed: boolean; group_id?: string | null; remove_from_vault?: boolean },
+    signal?: AbortSignal,
+  ) =>
+    json<DepositResponse>(`${documentPath(id)}/deposit`, {
+      method: 'POST',
+      headers: { ...mutationHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }),
 };
 
 export function saveBlob(blob: Blob, filename: string) {

@@ -41,14 +41,34 @@ def traverse_graph(
     validation_status: str | None = None,
     valid_at: str | None = None,
     limit: int = 50,
+    allowed_document_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Traverse outgoing & incoming graph neighbors up to MAX_DEPTH=4 with cycle prevention."""
+    """Traverse outgoing & incoming graph neighbors up to MAX_DEPTH=4 with cycle prevention and optional doc ACL."""
     tid = _require_tenant(tenant_id)
     bounded_depth = validate_depth(depth)
     bounded_limit = validate_limit(limit, 50)
     clean_rtypes = [validate_relationship_type(rt) for rt in (relationship_types or [])]
     if validation_status and validation_status.upper() not in VALIDATION_STATUSES:
         raise ValueError("validation_status inválido.")
+
+    if allowed_document_ids is not None:
+        if not allowed_document_ids:
+            return {
+                "seed_entity": None,
+                "nodes": [],
+                "edges": [],
+                "max_depth_applied": bounded_depth,
+                "truncated": False,
+            }
+        ent_docs = repo.list_entity_document_ids(tid, [start_entity_id])
+        if not (ent_docs.get(start_entity_id, set()) & allowed_document_ids):
+            return {
+                "seed_entity": None,
+                "nodes": [],
+                "edges": [],
+                "max_depth_applied": bounded_depth,
+                "truncated": False,
+            }
 
     seed = repo.get_entity(tid, start_entity_id)
     if not seed:
@@ -62,10 +82,10 @@ def traverse_graph(
 
     if repo.backend == "postgresql":
         return _traverse_postgres_cte(
-            repo, tid, seed, bounded_depth, clean_rtypes, domain, validation_status, valid_at, bounded_limit
+            repo, tid, seed, bounded_depth, clean_rtypes, domain, validation_status, valid_at, bounded_limit, allowed_document_ids
         )
     return _traverse_bfs_sqlite(
-        repo, tid, seed, bounded_depth, clean_rtypes, domain, validation_status, valid_at, bounded_limit
+        repo, tid, seed, bounded_depth, clean_rtypes, domain, validation_status, valid_at, bounded_limit, allowed_document_ids
     )
 
 
@@ -79,20 +99,20 @@ def _traverse_postgres_cte(
     validation_status: str | None,
     valid_at: str | None,
     bounded_limit: int,
+    allowed_document_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Use native PostgreSQL WITH RECURSIVE CTE with array-based cycle guard & statement timeout."""
     nodes: dict[str, dict[str, Any]] = {seed["id"]: {**seed, "hop": 0}}
     edges: dict[str, dict[str, Any]] = {}
+    allowed_list = sorted(allowed_document_ids) if allowed_document_ids is not None else None
     with repo._cursor(tid, statement_timeout_ms=5000) as cur:
         rel_filter = ""
-        params: list[Any] = [tid, seed["id"], bounded_depth]
         if rel_types:
             rel_filter += " AND r.relationship_type = ANY(%s)"
-            params.append(rel_types)
         if valid_at:
             rel_filter += " AND (r.valid_from IS NULL OR r.valid_from <= %s) AND (r.valid_until IS NULL OR r.valid_until >= %s)"
-            params.extend([valid_at, valid_at])
-        params.append(bounded_limit)
+        if allowed_list is not None:
+            rel_filter += " AND r.source_document_id = ANY(%s)"
 
         cur.execute(
             f"""
@@ -144,8 +164,7 @@ def _traverse_postgres_cte(
             ORDER BY rel_id, hop ASC
             LIMIT %s
             """,
-            # Rebuild exact positional parameter list cleanly
-            _build_cte_params(seed["id"], tid, bounded_depth, rel_types, valid_at, bounded_limit),
+            _build_cte_params(seed["id"], tid, bounded_depth, rel_types, valid_at, bounded_limit, allowed_list),
         )
         rows = [dict(r) for r in cur.fetchall()]
         neighbor_ids = set()
@@ -199,17 +218,22 @@ def _build_cte_params(
     rel_types: list[str],
     valid_at: str | None,
     bounded_limit: int,
+    allowed_doc_ids: list[str] | None = None,
 ) -> tuple[Any, ...]:
     base: list[Any] = [seed_id, tid, seed_id, seed_id]
     if rel_types:
         base.append(rel_types)
     if valid_at:
         base.extend([valid_at, valid_at])
+    if allowed_doc_ids is not None:
+        base.append(allowed_doc_ids)
     rec: list[Any] = [bounded_depth, tid]
     if rel_types:
         rec.append(rel_types)
     if valid_at:
         rec.extend([valid_at, valid_at])
+    if allowed_doc_ids is not None:
+        rec.append(allowed_doc_ids)
     rec.append(bounded_limit)
     return tuple(base + rec)
 
@@ -224,6 +248,7 @@ def _traverse_bfs_sqlite(
     validation_status: str | None,
     valid_at: str | None,
     bounded_limit: int,
+    allowed_document_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     nodes: dict[str, dict[str, Any]] = {seed["id"]: {**seed, "hop": 0}}
     edges: dict[str, dict[str, Any]] = {}
@@ -237,6 +262,10 @@ def _traverse_bfs_sqlite(
             continue
         rels = repo.get_entity_relationships(tid, curr_id, valid_at=valid_at, limit=bounded_limit)
         for r in rels:
+            if allowed_document_ids is not None:
+                sdoc = r.get("source_document_id")
+                if not sdoc or str(sdoc) not in allowed_document_ids:
+                    continue
             if rel_types and r["relationship_type"] not in rel_types:
                 continue
             if len(edges) >= bounded_limit:
@@ -275,10 +304,19 @@ def find_shortest_path(
     target_entity_id: str,
     *,
     max_depth: int = MAX_DEPTH,
+    allowed_document_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Find a bounded path (<= MAX_DEPTH hops) between two entities within the tenant graph."""
+    """Find a bounded path (<= MAX_DEPTH hops) between two entities within the tenant graph and optional doc ACL."""
     tid = _require_tenant(tenant_id)
     bounded = validate_depth(max_depth)
+    if allowed_document_ids is not None:
+        if not allowed_document_ids:
+            return {"found": False, "hops": None, "path_nodes": [], "path_edges": []}
+        ent_docs = repo.list_entity_document_ids(tid, [source_entity_id, target_entity_id])
+        if not (ent_docs.get(source_entity_id, set()) & allowed_document_ids) or not (
+            ent_docs.get(target_entity_id, set()) & allowed_document_ids
+        ):
+            return {"found": False, "hops": None, "path_nodes": [], "path_edges": []}
     src = repo.get_entity(tid, source_entity_id)
     tgt = repo.get_entity(tid, target_entity_id)
     if not src or not tgt:
@@ -293,6 +331,10 @@ def find_shortest_path(
         if len(path_ids) - 1 >= bounded:
             continue
         for r in repo.get_entity_relationships(tid, curr, limit=100):
+            if allowed_document_ids is not None:
+                sdoc = r.get("source_document_id")
+                if not sdoc or str(sdoc) not in allowed_document_ids:
+                    continue
             nxt = r["target_entity_id"] if r["source_entity_id"] == curr else r["source_entity_id"]
             if nxt == tgt["id"]:
                 full_ids = path_ids + [nxt]
@@ -309,7 +351,13 @@ def find_shortest_path(
     return {"found": False, "hops": None, "path_nodes": [], "path_edges": []}
 
 
-def structured_graph_query(repo: KnowledgeRepository, tenant_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def structured_graph_query(
+    repo: KnowledgeRepository,
+    tenant_id: str,
+    payload: dict[str, Any],
+    *,
+    allowed_document_ids: set[str] | None = None,
+) -> dict[str, Any]:
     """Execute a strictly structured, validated graph query (never arbitrary SQL)."""
     tid = _require_tenant(tenant_id)
     query_text = str(payload.get("query") or "").strip()[:200]
@@ -328,9 +376,13 @@ def structured_graph_query(repo: KnowledgeRepository, tenant_id: str, payload: d
         domain=domain,
         validation_status=validation_status,
         query=query_text or None,
-        limit=min(limit, 10),
+        limit=min(limit, 50) if allowed_document_ids is not None else min(limit, 10),
         offset=0,
     )
+    if allowed_document_ids is not None:
+        ent_docs = repo.list_entity_document_ids(tid, [s["id"] for s in seeds])
+        seeds = [s for s in seeds if ent_docs.get(s["id"], set()) & allowed_document_ids][:min(limit, 10)]
+        total = len(seeds)
     if not seeds:
         return {"matched_entities": [], "total_matched": total, "nodes": [], "edges": [], "depth": depth}
 
@@ -343,6 +395,7 @@ def structured_graph_query(repo: KnowledgeRepository, tenant_id: str, payload: d
         domain=domain,
         validation_status=validation_status,
         limit=limit,
+        allowed_document_ids=allowed_document_ids,
     )
     return {
         "matched_entities": seeds,

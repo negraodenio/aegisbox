@@ -1,0 +1,72 @@
+{
+  "decision_id": "AEGISBOX-LLM-001",
+  "suite": "amalia_9b_hardware_matrix",
+  "generated_at": "2026-12-29T03:18:44.425718+00:00",
+  "overall_status": "NOT_RUN_ON_HARDWARE",
+  "honesty_note": "Benchmark NÃO executado em hardware físico (32/64 GB). Nenhum valor de tok/s, p50/p95 ou RAM foi simulado.",
+  "transport": "http://127.0.0.1:11434",
+  "dataset_total": 100,
+  "question_count": 100,
+  "num_ctx": 4096,
+  "matrix": [
+    {
+      "cell_id": "q4_k_m_igpu_offload",
+      "quant_label": "Q4_K_M",
+      "model": "amalia-9b:q4_k_m",
+      "accel_mode": "igpu_offload",
+      "num_gpu": -1,
+      "status": "NOT_RUN_ON_HARDWARE",
+      "reason": "Modo --check-only: nenhuma execução em hardware físico solicitada; métricas não simuladas."
+    },
+    {
+      "cell_id": "q4_k_m_cpu_only",
+      "quant_label": "Q4_K_M",
+      "model": "amalia-9b:q4_k_m",
+      "accel_mode": "cpu_only",
+      "num_gpu": 0,
+      "status": "NOT_RUN_ON_HARDWARE",
+      "reason": "Modo --check-only: nenhuma execução em hardware físico solicitada; métricas não simuladas."
+    },
+    {
+      "cell_id": "q5_k_m_igpu_offload",
+      "quant_label": "Q5_K_M",
+      "model": "amalia-9b:q5_k_m",
+      "accel_mode": "igpu_offload",
+      "num_gpu": -1,
+      "status": "NOT_RUN_ON_HARDWARE",
+      "reason": "Modo --check-only: nenhuma execução em hardware físico solicitada; métricas não simuladas."
+    },
+    {
+      "cell_id": "q5_k_m_cpu_only",
+      "quant_label": "Q5_K_M",
+      "model": "amalia-9b:q5_k_m",
+      "accel_mode": "cpu_only",
+      "num_gpu": 0,
+      "status": "NOT_RUN_ON_HARDWARE",
+      "reason": "Modo --check-only: nenhuma execução em hardware físico solicitada; métricas não simuladas."
+    }
+  ],
+  "profile_gates": [
+    {
+      "profile": "mid_32gb",
+      "current_top_k": 6,
+      "current_num_ctx": 4096,
+      "candidate_top_k": 8,
+      "candidate_num_ctx": 8192,
+      "decision": "NOT_RUN_ON_HARDWARE",
+      "approved": false,
+      "reason": "Sem medição executada em hardware físico — manter valores conservadores atuais."
+    },
+    {
+      "profile": "enterprise_64gb",
+      "current_top_k": 8,
+      "current_num_ctx": 8192,
+      "candidate_top_k": 10,
+      "candidate_num_ctx": 16384,
+      "decision": "NOT_RUN_ON_HARDWARE",
+      "approved": false,
+      "reason": "Sem medição executada em hardware físico — manter valores conservadores atuais."
+    }
+  ],
+  "repro_command": "python3 benchmarks/aegisbox_llm_001/run_amalia_hardware_benchmark.py --ollama-url http://127.0.0.1:11434 --q4-model amalia-9b:q4_k_m --q5-model amalia-9b:q5_k_m --num-ctx 4096"
+}

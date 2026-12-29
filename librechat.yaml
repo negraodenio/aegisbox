@@ -70,27 +70,12 @@ endpoints:
       models:
         default:
           - amalia-9b
-          - mistral:7b
-          - ministral-3:3b
-          - teuken-7b-commercial
         fetch: false
       titleConvo: false
       titleModel: current_model
-      modelDisplayLabel: IA Soberana UE & Portugal
+      modelDisplayLabel: AMALIA 9B — Edição Portugal
       tokenConfig:
         'amalia-9b':
-          prompt: 0
-          completion: 0
-          context: 4096
-        'ministral-3:3b':
-          prompt: 0
-          completion: 0
-          context: 4096
-        'mistral:7b':
-          prompt: 0
-          completion: 0
-          context: 4096
-        'teuken-7b-commercial':
           prompt: 0
           completion: 0
           context: 4096

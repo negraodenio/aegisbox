@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit
 
 from .aegisbox.db import build_postgres_dsn
+from .editions import default_quant_for_profile, normalize_edition
 from .tenancy import validate_tenant_id
 
 
@@ -45,13 +46,19 @@ class Settings:
     max_batch: int = 10
     ollama_num_ctx: int = 4096
     ollama_num_predict: int = 512
+    refinement_num_ctx: int = 16384
     rag_top_k: int = 4
     stream_responses: bool = False
+    edition: str = "pt"
+    enable_eurollm: bool = False
+    strict_edition_models: bool = False
+    amalia_quant: str = "Q5_K_M"
     session_seconds: int = 3600
     retrieval_distance: float = 0.65  # Initial cosine-distance heuristic, NOT a probability.
     legacy_auth_enabled: bool = False  # Compatibility tests only; integrated UI uses LibreChat bearer.
     strict_tenant_membership: bool = False  # Require active tenant_memberships row per user when enabled.
     tenancy_mode: str = "single-tenant"
+    enforce_admin_mfa: bool = False
     worker_tenant_ids: tuple[str, ...] = ()
 
     @property
@@ -139,10 +146,35 @@ class Settings:
             max_documents=max(50, min(int(os.environ.get("TTD_MAX_DOCUMENTS", "200")), 5000)),
             ollama_num_ctx=max(2048, min(int(os.environ.get("OLLAMA_NUM_CTX", "4096")), 16384)),
             ollama_num_predict=max(256, min(int(os.environ.get("OLLAMA_NUM_PREDICT", "512")), 2048)),
+            refinement_num_ctx=max(
+                4096,
+                min(
+                    int(
+                        os.environ.get("AEGISBOX_REFINEMENT_NUM_CTX", "").strip()
+                        or (
+                            "8192"
+                            if (os.environ.get("AEGISBOX_DEPLOYMENT_PROFILE", "mid_32gb").strip().lower().replace("-", "_") == "entry_16gb")
+                            else "16384"
+                        )
+                    ),
+                    32768,
+                ),
+            ),
             rag_top_k=max(2, min(int(os.environ.get("RAG_TOP_K", "4")), 8)),
             stream_responses=os.environ.get("TTD_TRUE_STREAMING", "false").strip().lower() == "true",
+            edition=normalize_edition(os.environ.get("AEGISBOX_EDITION", "pt")),
+            enable_eurollm=os.environ.get("AEGISBOX_ENABLE_EUROLLM", "false").strip().lower() == "true",
+            strict_edition_models=(
+                ("AEGISBOX_EDITION" in os.environ)
+                or os.environ.get("AEGISBOX_STRICT_EDITION_MODELS", "false").strip().lower() == "true"
+            ),
+            amalia_quant=(
+                os.environ.get("AMALIA_QUANT", "").strip().upper()
+                or default_quant_for_profile(os.environ.get("AEGISBOX_DEPLOYMENT_PROFILE", "mid_32gb"))
+            ),
             legacy_auth_enabled=os.environ.get("TTD_ENABLE_LEGACY_AUTH", "false").lower() == "true",
             strict_tenant_membership=tenancy_mode == "multi-tenant",
             tenancy_mode=tenancy_mode,
             worker_tenant_ids=worker_tenant_ids,
+            enforce_admin_mfa=os.environ.get("AEGISBOX_ENFORCE_ADMIN_MFA", "false").strip().lower() == "true",
         )

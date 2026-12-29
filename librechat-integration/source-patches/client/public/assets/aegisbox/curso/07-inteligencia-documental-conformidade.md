@@ -8,7 +8,7 @@ O **Centro de Controlo** reúne na mesma interface a saúde da infraestrutura lo
 
 - **Estado da Plataforma & Infraestrutura**: valida serviços ativos, PostgreSQL/`pgvector`, Ollama e isolamento do socket Docker.
 - **Cartão de ROI / Produtividade**: acompanha métricas reais de uso — documentos processados, consultas fundamentadas e estimativa de horas poupadas pela equipa.
-- **Modelos IA**: permite visualizar modelos instalados e alternar de forma segura o modelo ativo por defeito (ex.: `amalia-9b` para PT-PT jurídico vs. `ministral-3:3b` para velocidade em CPU).
+- **Modelos IA**: mostra o catálogo da edição ativa (**Edição Portugal: `amalia-9b`** + `bge-m3:567m`), a quantização configurada (`Q4_K_M` / `Q5_K_M` / `Q8_0`) e o estado de **offload GPU/iGPU** (`ollama ps`).
 
 ---
 

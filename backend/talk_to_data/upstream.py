@@ -16,6 +16,7 @@ import jwt
 import httpx
 from fastapi import HTTPException
 from .charts import CHART_INSTRUCTION, chart_from_chunks, chart_requested, strip_model_mermaid
+from .editions import enforce_edition_chat_model
 from .tenancy import validate_tenant_id
 
 try:
@@ -297,13 +298,62 @@ def _rerank_and_fuse_hits(question: str, selected: list, ref_hits: list, ready: 
     return [e["item"] for e in chosen_entries]
 
 
+_MONETARY_RE = re.compile(r"\b(\d[\d.,]*)\s*(?:EUR|€|euros?)\b", re.I)
+_DIPLOMA_RE = re.compile(r"\b(?:Lei|Decreto-Lei|Regulamento|Diretiva)\b[^\n;]{0,35}?\b(\d{1,4}/\d{2,4})\b", re.I)
+_TECH_CODE_RE = re.compile(r"\b(?:AES-\d{2,4}|TLS\s+\d(?:\.\d)?|ISO(?:/IEC)?\s*\d{4,5})\b", re.I)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-Ú\"(\-•*\[])|\n+")
+_STREAM_ABBREV_RE = re.compile(r"\b(?:art|n|pág|pag|ex|sr|sra|dr|dra|cf|vs|al|inc)\.$", re.I)
+
+UNCONFIRMED_CLAIM_ANSWER = (
+    "Não foi possível confirmar esta afirmação nos documentos consultados: "
+    "os valores monetários ou diplomas legais referidos não constam nos trechos recuperados. "
+    "Consulte diretamente os documentos listados abaixo."
+)
+UNCONFIRMED_INLINE_NOTICE = (
+    "Não foi possível confirmar esta afirmação nos documentos consultados "
+    "(valor monetário ou diploma legal sem suporte nos trechos recuperados)."
+)
+
+
+def _split_answer_segments(text: str) -> list[tuple[bool, str]]:
+    """Split text into (is_code_block, content) segments preserving fenced blocks intact."""
+    parts = re.split(r"(```[\s\S]*?```)", text or "")
+    segments: list[tuple[bool, str]] = []
+    for part in parts:
+        if not part:
+            continue
+        is_code = part.startswith("```") and part.endswith("```")
+        segments.append((is_code, part))
+    return segments
+
+
+def _split_sentences_preserve_delims(text: str) -> list[tuple[str, str]]:
+    """Split prose text into (sentence, trailing_delimiter) tuples without breaking PT legal abbreviations."""
+    if not text:
+        return []
+    out: list[tuple[str, str]] = []
+    start = 0
+    for m in _SENTENCE_SPLIT_RE.finditer(text):
+        candidate = text[start:m.start()]
+        if "\n" not in m.group(0) and _STREAM_ABBREV_RE.search(candidate.strip()):
+            continue
+        out.append((candidate, m.group(0)))
+        start = m.end()
+    if start < len(text):
+        out.append((text[start:], ""))
+    return out
+
+
 def verify_answer_grounding(
     answer: str,
     sources: list[dict],
     context_texts: list[str] | None = None,
 ) -> dict[str, object]:
-    """Deterministic post-generation check: flags uncited numbers, diplomas, broken citations, or EU directive swaps."""
-    warnings: list[str] = []
+    """Deterministic post-generation check classifying severe (monetary/diploma) vs light grounding warnings."""
+    severe_warnings: list[str] = []
+    light_warnings: list[str] = []
+    blocked_claims: list[str] = []
+    seen_severe: set[str] = set()
     clean_ans = answer or ""
     text_no_code = re.sub(r"```[\s\S]*?```", "", clean_ans)
     texts = list(context_texts or []) + [str(s.get("excerpt") or "") + " " + str(s.get("name") or "") for s in sources]
@@ -311,44 +361,120 @@ def verify_answer_grounding(
     source_digits = re.sub(r"[^\d]", "", source_blob)
     src_norm = _norm_text(source_blob)
 
-    # 1. Invalid citation numbers [N] (outside fenced code blocks)
+    # Light 1. Invalid citation numbers [N] (outside fenced code blocks)
     for m in re.finditer(r"\[(\d+)\]", text_no_code):
         idx = int(m.group(1))
         if idx < 1 or idx > len(sources):
-            warnings.append(f"Citação [{idx}] não corresponde a nenhum dos {len(sources)} documentos consultados.")
+            light_warnings.append(f"Citação [{idx}] não corresponde a nenhum dos {len(sources)} documentos consultados.")
             break
 
-    # 2. Monetary amounts present in answer must exist in retrieved source excerpts
-    for m in re.finditer(r"\b(\d[\d.,]*)\s*(?:EUR|€|euros?)\b", text_no_code, re.I):
+    # Severe 2. Monetary amounts present in answer must exist in retrieved source excerpts
+    for m in _MONETARY_RE.finditer(text_no_code):
         raw_num = m.group(1)
+        raw_full = m.group(0).strip()
         digits = re.sub(r"[^\d]", "", raw_num)
         if digits and digits not in source_digits and raw_num.lower() not in src_norm:
-            warnings.append(f"Valor monetário '{m.group(0)}' mencionado pelo modelo não consta literalmente nos trechos recuperados.")
-            break
+            key = f"money:{digits}"
+            if key not in seen_severe:
+                seen_severe.add(key)
+                blocked_claims.append(raw_full)
+                severe_warnings.append(
+                    f"Valor monetário '{raw_full}' mencionado pelo modelo não consta literalmente nos trechos recuperados."
+                )
 
-    # 3. Portuguese/EU diploma codes (e.g., 67/98, 58/2019, 2022/2555) must exist in sources
-    for m in re.finditer(r"\b(?:Lei|Decreto-Lei|Regulamento|Diretiva)\b[^\n;]{0,35}?\b(\d{1,4}/\d{2,4})\b", text_no_code, re.I):
+    # Severe 3. Portuguese/EU diploma codes (e.g., 67/98, 58/2019, 2022/2555) must exist in sources
+    for m in _DIPLOMA_RE.finditer(text_no_code):
         code = m.group(1)
         if code not in source_blob:
-            warnings.append(f"Diploma com código '{code}' referido pelo modelo não aparece nos trechos recuperados.")
-            break
+            key = f"diploma:{code}"
+            if key not in seen_severe:
+                seen_severe.add(key)
+                blocked_claims.append(code)
+                severe_warnings.append(
+                    f"Diploma com código '{code}' referido pelo modelo não aparece nos trechos recuperados."
+                )
 
-    # 4. Detect EU directive <-> regulation acronym swaps (NIS2 vs DORA)
+    # Light 4. Detect EU directive <-> regulation acronym swaps (NIS2 vs DORA)
     ans_low = text_no_code.lower()
     if "2022/2555" in ans_low and "dora" in ans_low and "nis2" not in ans_low:
-        warnings.append("A Diretiva (UE) 2022/2555 corresponde à NIS2 (o regulamento DORA é o Regulamento (UE) 2022/2554).")
+        light_warnings.append("A Diretiva (UE) 2022/2555 corresponde à NIS2 (o regulamento DORA é o Regulamento (UE) 2022/2554).")
     elif "2022/2554" in ans_low and "nis2" in ans_low and "dora" not in ans_low:
-        warnings.append("O Regulamento (UE) 2022/2554 corresponde ao DORA (a diretiva NIS2 é a Diretiva (UE) 2022/2555).")
+        light_warnings.append("O Regulamento (UE) 2022/2554 corresponde ao DORA (a diretiva NIS2 é a Diretiva (UE) 2022/2555).")
 
-    # 5. Technical security protocol/standard codes (e.g., AES-256, TLS 1.3, ISO/IEC 27001)
+    # Light 5. Technical security protocol/standard codes (e.g., AES-256, TLS 1.3, ISO/IEC 27001)
     src_compact = re.sub(r"\s+", "", source_blob).lower()
-    for m in re.finditer(r"\b(?:AES-\d{2,4}|TLS\s+\d(?:\.\d)?|ISO(?:/IEC)?\s*\d{4,5})\b", text_no_code, re.I):
+    for m in _TECH_CODE_RE.finditer(text_no_code):
         code_raw = m.group(0)
         if re.sub(r"\s+", "", code_raw).lower() not in src_compact:
-            warnings.append(f"Referência técnica '{code_raw}' mencionada pelo modelo não consta literalmente nos trechos recuperados.")
+            light_warnings.append(f"Referência técnica '{code_raw}' mencionada pelo modelo não consta literalmente nos trechos recuperados.")
             break
 
-    return {"verified": len(warnings) == 0, "warnings": warnings}
+    warnings = severe_warnings + light_warnings
+    return {
+        "verified": len(warnings) == 0,
+        "blocked": len(severe_warnings) > 0,
+        "warnings": warnings,
+        "severe_warnings": severe_warnings,
+        "light_warnings": light_warnings,
+        "blocked_claims": blocked_claims,
+    }
+
+
+def _severe_block_categories(severe_warnings: list[str]) -> list[str]:
+    cats: list[str] = []
+    if any(w.startswith("Valor monetário") for w in severe_warnings):
+        cats.append("valor monetário")
+    if any(w.startswith("Diploma com código") for w in severe_warnings):
+        cats.append("diploma legal")
+    return cats or ["afirmação crítica"]
+
+
+def enforce_grounding_policy(
+    answer: str,
+    sources: list[dict],
+    context_texts: list[str] | None = None,
+) -> tuple[str, dict[str, object]]:
+    """Block sentences with ungrounded monetary values or legal diplomas; keep light warnings advisory."""
+    grounding = verify_answer_grounding(answer, sources, context_texts=context_texts)
+    if not grounding["blocked"]:
+        light_warnings = list(grounding["light_warnings"])  # type: ignore[arg-type]
+        if light_warnings:
+            return answer + "\n\n> **Verificação automática de fontes:** " + " ".join(light_warnings), grounding
+        return answer, grounding
+
+    safe_parts: list[str] = []
+    blocked_count = 0
+    for is_code, seg in _split_answer_segments(answer):
+        if is_code:
+            safe_parts.append(seg)
+            continue
+        for sent, delim in _split_sentences_preserve_delims(seg):
+            if not sent.strip():
+                safe_parts.append(sent + delim)
+                continue
+            sent_check = verify_answer_grounding(sent, sources, context_texts=context_texts)
+            if sent_check["blocked"]:
+                blocked_count += 1
+            else:
+                safe_parts.append(sent + delim)
+
+    safe_text = "".join(safe_parts).strip()
+    cats_label = ", ".join(_severe_block_categories(list(grounding["severe_warnings"])))  # type: ignore[arg-type]
+    if safe_text:
+        light_check = verify_answer_grounding(safe_text, sources, context_texts=context_texts)
+        kept_light = list(light_check["light_warnings"])  # type: ignore[arg-type]
+        out = safe_text + "\n\n" + UNCONFIRMED_INLINE_NOTICE
+    else:
+        kept_light = []
+        out = UNCONFIRMED_CLAIM_ANSWER
+
+    out += (
+        f"\n\n> **Bloqueio de grounding grave:** {max(1, blocked_count)} afirmação(ões) com {cats_label} "
+        "sem suporte literal nos trechos recuperados foi(ram) bloqueada(s)."
+    )
+    if kept_light:
+        out += "\n\n> **Verificação automática de fontes:** " + " ".join(kept_light)
+    return out, grounding
 
 
 class Upstream:
@@ -359,7 +485,13 @@ class Upstream:
         self.chat_model_override: str | None = None
 
     def current_chat_model(self) -> str:
-        return self.chat_model_override or self.settings.chat_model
+        model = self.chat_model_override or self.settings.chat_model
+        return enforce_edition_chat_model(
+            model,
+            edition=getattr(self.settings, "edition", "pt"),
+            allow_eurollm=bool(getattr(self.settings, "enable_eurollm", False)),
+            strict=bool(getattr(self.settings, "strict_edition_models", False)),
+        )
 
     def rag_headers(self, *, tenant_id: str | None = None):
         tid = validate_tenant_id(tenant_id or self.settings.namespace)
@@ -451,10 +583,26 @@ class Upstream:
         safe_history = self._sanitize_history(history)
         retrieval_query = self._effective_retrieval_query(question, safe_history)
         if hasattr(self.catalog, "list_visible"):
+            user_groups = None
+            if user_id and hasattr(self.catalog, "user_group_ids"):
+                user_groups = (
+                    self.catalog.user_group_ids(user_id, tenant_id=effective_tid)
+                    if getattr(self.catalog, "multi_tenant", False)
+                    else self.catalog.user_group_ids(user_id)
+                )
             rows = (
-                self.catalog.list_visible(tenant_id=effective_tid, user_id=user_id, scope_filter="all")
+                self.catalog.list_visible(
+                    tenant_id=effective_tid,
+                    user_id=user_id,
+                    scope_filter="all",
+                    user_group_ids=user_groups,
+                )
                 if getattr(self.catalog, "multi_tenant", False)
-                else self.catalog.list_visible(user_id=user_id, scope_filter="all")
+                else self.catalog.list_visible(
+                    user_id=user_id,
+                    scope_filter="all",
+                    user_group_ids=user_groups,
+                )
             )
         else:
             rows = (
@@ -644,18 +792,16 @@ class Upstream:
             "chart_chunks": chart_chunks,
         }
 
-    def _finalize_answer(self, raw_answer: str, ctx: dict, question: str) -> str:
+    def _finalize_answer(self, raw_answer: str, ctx: dict, question: str) -> tuple[str, dict[str, object]]:
         if ctx["wants_chart"]:
             answer = strip_model_mermaid(raw_answer)[:16000] + "\n\n" + chart_from_chunks(ctx["chart_chunks"], question)
         else:
             answer = raw_answer[:16000]
-        grounding = verify_answer_grounding(answer, ctx["sources"], context_texts=ctx["context_texts"])
-        if not grounding["verified"]:
-            answer += "\n\n> **Verificação automática de fontes:** " + " ".join(grounding["warnings"])
+        answer, grounding = enforce_grounding_policy(answer, ctx["sources"], context_texts=ctx["context_texts"])
         answer += "\n\n### Documentos consultados\n" + "\n".join(ctx["references"]) + "\n\n*Documentos recuperados para consulta; as referências não são prova automática das afirmações.*"
-        return answer
+        return answer, grounding
 
-    async def ask(
+    async def ask_with_metadata(
         self,
         question,
         *,
@@ -663,13 +809,26 @@ class Upstream:
         user_id: str | None = None,
         history: list[dict[str, str]] | None = None,
     ):
+        active_model = self.current_chat_model()
         ctx = await self._prepare_rag_context(question, tenant_id=tenant_id, user_id=user_id, history=history)
         if ctx["empty"]:
-            return {"answer": SAFE_ANSWER, "sources": [], "retrieval_count": 0}
+            return {
+                "answer": SAFE_ANSWER,
+                "sources": [],
+                "retrieval_count": 0,
+                "grounding": {
+                    "verified": True,
+                    "blocked": False,
+                    "warnings": [],
+                    "severe_warnings": [],
+                    "light_warnings": [],
+                    "blocked_claims": [],
+                },
+            }
         try:
             result = await self.client.post(
                 self.settings.ollama_url + "/api/chat",
-                json={"model": self.current_chat_model(), "stream": False, "messages": ctx["messages"], "options": ctx["options"]},
+                json={"model": active_model, "stream": False, "messages": ctx["messages"], "options": ctx["options"]},
                 timeout=240,
             )
             data = result.json()
@@ -679,8 +838,23 @@ class Upstream:
         answer = message.get("content") if isinstance(message, dict) else None
         if result.status_code != 200 or not isinstance(answer, str) or not answer.strip():
             raise HTTPException(502, "O modelo local não confirmou uma resposta válida.")
-        final = self._finalize_answer(answer, ctx, question)
-        return {"answer": final, "sources": ctx["sources"], "retrieval_count": len(ctx["sources"])}
+        final, grounding = self._finalize_answer(answer, ctx, question)
+        return {"answer": final, "sources": ctx["sources"], "retrieval_count": len(ctx["sources"]), "grounding": grounding}
+
+    async def ask(
+        self,
+        question,
+        *,
+        tenant_id: str | None = None,
+        user_id: str | None = None,
+        history: list[dict[str, str]] | None = None,
+    ):
+        full = await self.ask_with_metadata(question, tenant_id=tenant_id, user_id=user_id, history=history)
+        return {
+            "answer": full["answer"],
+            "sources": full["sources"],
+            "retrieval_count": full["retrieval_count"],
+        }
 
     async def ask_stream(
         self,
@@ -690,7 +864,8 @@ class Upstream:
         user_id: str | None = None,
         history: list[dict[str, str]] | None = None,
     ):
-        """Yield genuine token-by-token text deltas from Ollama followed by grounding warning and references."""
+        """Stream sentence-gated text deltas from Ollama, blocking severe ungrounded claims before emission."""
+        active_model = self.current_chat_model()
         ctx = await self._prepare_rag_context(question, tenant_id=tenant_id, user_id=user_id, history=history)
         if ctx["empty"]:
             yield SAFE_ANSWER
@@ -699,12 +874,33 @@ class Upstream:
             res = await self.ask(question, tenant_id=tenant_id, user_id=user_id, history=history)
             yield res["answer"]
             return
-        collected: list[str] = []
+        buffer = ""
+        in_code_block = False
+        has_any_text = False
+        emitted_safe_parts: list[str] = []
+        blocked_count = 0
+        blocked_severe_warnings: list[str] = []
+
+        def _process_unit(unit: str) -> str | None:
+            nonlocal blocked_count
+            if not unit.strip():
+                return unit
+            if unit.lstrip().startswith("```"):
+                emitted_safe_parts.append(unit)
+                return unit
+            check = verify_answer_grounding(unit, ctx["sources"], context_texts=ctx["context_texts"])
+            if check["blocked"]:
+                blocked_count += 1
+                blocked_severe_warnings.extend(list(check["severe_warnings"]))  # type: ignore[arg-type]
+                return None
+            emitted_safe_parts.append(unit)
+            return unit
+
         try:
             async with self.client.stream(
                 "POST",
                 self.settings.ollama_url + "/api/chat",
-                json={"model": self.current_chat_model(), "stream": True, "messages": ctx["messages"], "options": ctx["options"]},
+                json={"model": active_model, "stream": True, "messages": ctx["messages"], "options": ctx["options"]},
                 timeout=240,
             ) as resp:
                 if resp.status_code != 200:
@@ -717,19 +913,52 @@ class Upstream:
                     except ValueError:
                         continue
                     delta = ((chunk.get("message") or {}).get("content")) if isinstance(chunk, dict) else None
-                    if isinstance(delta, str) and delta:
-                        collected.append(delta)
-                        yield delta
+                    if not isinstance(delta, str) or not delta:
+                        continue
+                    has_any_text = True
+                    buffer += delta
+                    fence_count = buffer.count("```")
+                    in_code_block = (fence_count % 2) == 1
+                    if in_code_block:
+                        continue
+                    while True:
+                        m = _SENTENCE_SPLIT_RE.search(buffer)
+                        if not m:
+                            break
+                        candidate = buffer[:m.start()]
+                        delim = m.group(0)
+                        if "\n" not in delim and _STREAM_ABBREV_RE.search(candidate.strip()):
+                            break
+                        buffer = buffer[m.end():]
+                        safe_chunk = _process_unit(candidate + delim)
+                        if safe_chunk is not None:
+                            yield safe_chunk
         except HTTPException:
             raise
         except httpx.HTTPError:
             raise HTTPException(502, "O modelo local não respondeu. Tente novamente.") from None
-        full = "".join(collected)
-        if not full.strip():
+        if not has_any_text:
             raise HTTPException(502, "O modelo local não confirmou uma resposta válida.")
-        grounding = verify_answer_grounding(full, ctx["sources"], context_texts=ctx["context_texts"])
+        if buffer:
+            safe_tail = _process_unit(buffer)
+            if safe_tail is not None:
+                yield safe_tail
+        safe_joined = "".join(emitted_safe_parts).strip()
         suffix = ""
-        if not grounding["verified"]:
-            suffix += "\n\n> **Verificação automática de fontes:** " + " ".join(grounding["warnings"])
+        if blocked_count > 0:
+            cats_label = ", ".join(_severe_block_categories(blocked_severe_warnings))
+            if safe_joined:
+                suffix += "\n\n" + UNCONFIRMED_INLINE_NOTICE
+            else:
+                suffix += UNCONFIRMED_CLAIM_ANSWER
+            suffix += (
+                f"\n\n> **Bloqueio de grounding grave:** {blocked_count} afirmação(ões) com {cats_label} "
+                "sem suporte literal nos trechos recuperados foi(ram) bloqueada(s)."
+            )
+        if safe_joined:
+            light_check = verify_answer_grounding(safe_joined, ctx["sources"], context_texts=ctx["context_texts"])
+            light_warnings = list(light_check["light_warnings"])  # type: ignore[arg-type]
+            if light_warnings:
+                suffix += "\n\n> **Verificação automática de fontes:** " + " ".join(light_warnings)
         suffix += "\n\n### Documentos consultados\n" + "\n".join(ctx["references"]) + "\n\n*Documentos recuperados para consulta; as referências não são prova automática das afirmações.*"
         yield suffix

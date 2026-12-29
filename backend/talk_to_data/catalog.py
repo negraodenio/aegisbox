@@ -26,6 +26,16 @@ def public_document(row, *, viewer_user_id: str | None = None):
         data["sector"] = row["sector"]
     if row.get("classification"):
         data["classification"] = row["classification"]
+    if row.get("group_id"):
+        data["group_id"] = row["group_id"]
+    if row.get("group_name"):
+        data["group_name"] = row["group_name"]
+    if row.get("deposited_by"):
+        data["deposited_by"] = row["deposited_by"]
+    if row.get("deposited_at"):
+        data["deposited_at"] = row["deposited_at"]
+    if row.get("deposited_source_sha256"):
+        data["deposited_source_sha256"] = row["deposited_source_sha256"]
     return data
 
 
@@ -54,9 +64,42 @@ _CATALOG_SCHEMA_DDL = '''
         owner_user_id TEXT,
         sector TEXT,
         classification TEXT,
+        group_id TEXT,
+        deposited_by TEXT,
+        deposited_at TEXT,
+        deposited_source_sha256 TEXT,
         created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS document_scopes_ns_idx ON document_scopes(namespace, scope, owner_user_id);
+    CREATE TABLE IF NOT EXISTS vault_erasure_tombstones (
+        namespace TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        certificate_id TEXT NOT NULL,
+        erased_at TEXT NOT NULL,
+        executed_by TEXT NOT NULL,
+        export_zip_sha256 TEXT,
+        deleted_doc_ids_json TEXT NOT NULL,
+        PRIMARY KEY (namespace, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS access_groups (
+        id TEXT PRIMARY KEY,
+        namespace TEXT NOT NULL,
+        name TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        description TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(namespace, slug)
+    );
+    CREATE TABLE IF NOT EXISTS group_memberships (
+        namespace TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        added_by TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (namespace, group_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS group_memberships_user_idx ON group_memberships(namespace, user_id);
     CREATE TABLE IF NOT EXISTS document_versions (
         id TEXT PRIMARY KEY,
         document_id TEXT NOT NULL,
@@ -226,8 +269,53 @@ class Catalog:
                     self.db.execute("ALTER TABLE document_scopes ADD COLUMN sector TEXT")
                 if "classification" not in cols:
                     self.db.execute("ALTER TABLE document_scopes ADD COLUMN classification TEXT")
+                if "group_id" not in cols:
+                    self.db.execute("ALTER TABLE document_scopes ADD COLUMN group_id TEXT")
+                if "deposited_by" not in cols:
+                    self.db.execute("ALTER TABLE document_scopes ADD COLUMN deposited_by TEXT")
+                if "deposited_at" not in cols:
+                    self.db.execute("ALTER TABLE document_scopes ADD COLUMN deposited_at TEXT")
+                if "deposited_source_sha256" not in cols:
+                    self.db.execute("ALTER TABLE document_scopes ADD COLUMN deposited_source_sha256 TEXT")
+            self.db.execute(
+                """CREATE TABLE IF NOT EXISTS vault_erasure_tombstones (
+                    namespace TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    certificate_id TEXT NOT NULL,
+                    erased_at TEXT NOT NULL,
+                    executed_by TEXT NOT NULL,
+                    export_zip_sha256 TEXT,
+                    deleted_doc_ids_json TEXT NOT NULL,
+                    PRIMARY KEY (namespace, user_id)
+                )"""
+            )
             self.db.execute(
                 "CREATE INDEX IF NOT EXISTS document_scopes_ns_idx ON document_scopes(namespace, scope, owner_user_id)"
+            )
+            self.db.execute(
+                """CREATE TABLE IF NOT EXISTS access_groups (
+                    id TEXT PRIMARY KEY,
+                    namespace TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    description TEXT,
+                    created_by TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(namespace, slug)
+                )"""
+            )
+            self.db.execute(
+                """CREATE TABLE IF NOT EXISTS group_memberships (
+                    namespace TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    added_by TEXT,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (namespace, group_id, user_id)
+                )"""
+            )
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS group_memberships_user_idx ON group_memberships(namespace, user_id)"
             )
             self.db.execute(
                 """CREATE TABLE IF NOT EXISTS document_versions (
@@ -274,14 +362,22 @@ class Catalog:
     def _attach_scopes(self, rows: list[dict], ns: str) -> list[dict]:
         if not rows:
             return []
-        scope_map: dict[str, tuple[str, str | None, str | None, str | None]] = {}
+        group_names: dict[str, str] = {}
+        try:
+            g_rows = self.db.execute(
+                "SELECT id, name FROM access_groups WHERE namespace=?",
+                (ns,),
+            ).fetchall()
+            group_names = {str(g["id"]): str(g["name"]) for g in g_rows}
+        except sqlite3.OperationalError:
+            group_names = {}
+        scope_map: dict[str, tuple] = {}
         try:
             cols = {r[1] for r in self.db.execute("PRAGMA table_info(document_scopes)").fetchall()}
             sel_cols = "document_id, scope, owner_user_id"
-            if "sector" in cols:
-                sel_cols += ", sector"
-            if "classification" in cols:
-                sel_cols += ", classification"
+            for col in ("sector", "classification", "group_id", "deposited_by", "deposited_at", "deposited_source_sha256"):
+                if col in cols:
+                    sel_cols += f", {col}"
             scoped_rows = self.db.execute(
                 f"SELECT {sel_cols} FROM document_scopes WHERE namespace=?",
                 (ns,),
@@ -293,6 +389,10 @@ class Catalog:
                     r["owner_user_id"],
                     r["sector"] if "sector" in keys else None,
                     r["classification"] if "classification" in keys else None,
+                    r["group_id"] if "group_id" in keys else None,
+                    r["deposited_by"] if "deposited_by" in keys else None,
+                    r["deposited_at"] if "deposited_at" in keys else None,
+                    r["deposited_source_sha256"] if "deposited_source_sha256" in keys else None,
                 )
         except sqlite3.OperationalError:
             scope_map = {}
@@ -307,11 +407,18 @@ class Catalog:
         except sqlite3.OperationalError:
             ver_map = {}
         for row in rows:
-            scope, owner, sector, classification = scope_map.get(str(row["id"]), ("corporate", None, None, None))
+            scope, owner, sector, classification, group_id, dep_by, dep_at, dep_sha = scope_map.get(
+                str(row["id"]), ("corporate", None, None, None, None, None, None, None)
+            )
             row["scope"] = scope
             row["owner_user_id"] = owner
             row["sector"] = sector
             row["classification"] = classification
+            row["group_id"] = group_id
+            row["group_name"] = group_names.get(str(group_id)) if group_id else None
+            row["deposited_by"] = dep_by
+            row["deposited_at"] = dep_at
+            row["deposited_source_sha256"] = dep_sha
             row["version_number"] = ver_map.get(str(row["id"]), 1)
         return rows
 
@@ -329,6 +436,186 @@ class Catalog:
             rows = [dict(r) for r in self.db.execute("SELECT * FROM documents WHERE namespace=? ORDER BY created_at DESC", (ns,)).fetchall()]
             return self._attach_scopes(rows, ns)
 
+    # ── Access Groups & Department ACL ───────────────────────────────────────
+
+    @staticmethod
+    def _slugify_group(name: str) -> str:
+        import re as _re
+        import unicodedata as _ud
+
+        raw = _ud.normalize("NFKD", name or "").encode("ascii", "ignore").decode("ascii").lower()
+        slug = _re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:48]
+        return slug or "grupo"
+
+    def create_group(
+        self,
+        name: str,
+        description: str = "",
+        actor_id: str | None = None,
+        *,
+        tenant_id: str | None = None,
+    ) -> dict:
+        clean_name = str(name or "").strip()
+        if not 2 <= len(clean_name) <= 80:
+            raise ValueError("O nome do grupo deve ter entre 2 e 80 caracteres.")
+        slug = self._slugify_group(clean_name)
+        ns = self._ns(tenant_id)
+        gid = "grp-" + uuid.uuid4().hex[:12]
+        stamp = now()
+        desc = str(description or "").strip()[:280]
+        try:
+            with self.transaction() as db:
+                db.execute(
+                    """INSERT INTO access_groups(id, namespace, name, slug, description, created_by, created_at)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (gid, ns, clean_name, slug, desc, actor_id, stamp),
+                )
+        except sqlite3.IntegrityError:
+            raise ValueError(f"Já existe um grupo com o nome '{clean_name}'.") from None
+        return self.get_group(gid, tenant_id=ns)  # type: ignore[return-value]
+
+    def get_group(self, group_id: str, *, tenant_id: str | None = None) -> dict | None:
+        ns = self._ns(tenant_id)
+        with self.lock:
+            try:
+                row = self.db.execute(
+                    "SELECT id, namespace, name, slug, description, created_by, created_at FROM access_groups WHERE namespace=? AND id=?",
+                    (ns, str(group_id)),
+                ).fetchone()
+                if not row:
+                    return None
+                members = [
+                    str(r["user_id"])
+                    for r in self.db.execute(
+                        "SELECT user_id FROM group_memberships WHERE namespace=? AND group_id=? ORDER BY created_at ASC",
+                        (ns, str(group_id)),
+                    ).fetchall()
+                ]
+                doc_cnt = self.db.execute(
+                    "SELECT COUNT(*) AS c FROM document_scopes WHERE namespace=? AND group_id=?",
+                    (ns, str(group_id)),
+                ).fetchone()
+                return {
+                    "id": str(row["id"]),
+                    "name": str(row["name"]),
+                    "slug": str(row["slug"]),
+                    "description": str(row["description"] or ""),
+                    "created_by": row["created_by"],
+                    "created_at": str(row["created_at"]),
+                    "member_user_ids": members,
+                    "member_count": len(members),
+                    "document_count": int(doc_cnt["c"] if doc_cnt else 0),
+                }
+            except sqlite3.OperationalError:
+                return None
+
+    def list_groups(self, *, tenant_id: str | None = None) -> list[dict]:
+        ns = self._ns(tenant_id)
+        with self.lock:
+            try:
+                rows = self.db.execute(
+                    "SELECT id, name, slug, description, created_by, created_at FROM access_groups WHERE namespace=? ORDER BY name ASC",
+                    (ns,),
+                ).fetchall()
+                member_rows = self.db.execute(
+                    "SELECT group_id, user_id FROM group_memberships WHERE namespace=? ORDER BY created_at ASC",
+                    (ns,),
+                ).fetchall()
+                members_by_g: dict[str, list[str]] = {}
+                for mr in member_rows:
+                    members_by_g.setdefault(str(mr["group_id"]), []).append(str(mr["user_id"]))
+                doc_counts: dict[str, int] = {}
+                for dr in self.db.execute(
+                    "SELECT group_id, COUNT(*) AS c FROM document_scopes WHERE namespace=? AND group_id IS NOT NULL GROUP BY group_id",
+                    (ns,),
+                ).fetchall():
+                    doc_counts[str(dr["group_id"])] = int(dr["c"] or 0)
+                out = []
+                for row in rows:
+                    gid = str(row["id"])
+                    mems = members_by_g.get(gid, [])
+                    out.append({
+                        "id": gid,
+                        "name": str(row["name"]),
+                        "slug": str(row["slug"]),
+                        "description": str(row["description"] or ""),
+                        "created_by": row["created_by"],
+                        "created_at": str(row["created_at"]),
+                        "member_user_ids": mems,
+                        "member_count": len(mems),
+                        "document_count": doc_counts.get(gid, 0),
+                    })
+                return out
+            except sqlite3.OperationalError:
+                return []
+
+    def delete_group(self, group_id: str, *, tenant_id: str | None = None) -> bool:
+        ns = self._ns(tenant_id)
+        gid = str(group_id)
+        with self.transaction() as db:
+            doc_cnt = db.execute(
+                "SELECT COUNT(*) AS c FROM document_scopes WHERE namespace=? AND group_id=?",
+                (ns, gid),
+            ).fetchone()
+            if doc_cnt and int(doc_cnt["c"] or 0) > 0:
+                raise ValueError("Remova ou reatribua os documentos deste grupo antes de o eliminar.")
+            db.execute("DELETE FROM group_memberships WHERE namespace=? AND group_id=?", (ns, gid))
+            res = db.execute("DELETE FROM access_groups WHERE namespace=? AND id=?", (ns, gid))
+            return bool(res.rowcount)
+
+    def add_group_member(
+        self,
+        group_id: str,
+        user_id: str,
+        actor_id: str | None = None,
+        *,
+        tenant_id: str | None = None,
+    ) -> dict:
+        ns = self._ns(tenant_id)
+        gid = str(group_id)
+        uid = str(user_id or "").strip()
+        if not uid:
+            raise ValueError("Identificador de utilizador inválido.")
+        grp = self.get_group(gid, tenant_id=ns)
+        if not grp:
+            raise KeyError("Grupo não encontrado.")
+        with self.transaction() as db:
+            db.execute(
+                """INSERT OR IGNORE INTO group_memberships(namespace, group_id, user_id, added_by, created_at)
+                   VALUES(?,?,?,?,?)""",
+                (ns, gid, uid, actor_id, now()),
+            )
+        return self.get_group(gid, tenant_id=ns)  # type: ignore[return-value]
+
+    def remove_group_member(
+        self,
+        group_id: str,
+        user_id: str,
+        *,
+        tenant_id: str | None = None,
+    ) -> bool:
+        ns = self._ns(tenant_id)
+        with self.transaction() as db:
+            res = db.execute(
+                "DELETE FROM group_memberships WHERE namespace=? AND group_id=? AND user_id=?",
+                (ns, str(group_id), str(user_id)),
+            )
+            return bool(res.rowcount)
+
+    def user_group_ids(self, user_id: str | None, *, tenant_id: str | None = None) -> set[str]:
+        if not user_id:
+            return set()
+        ns = self._ns(tenant_id)
+        with self.lock:
+            try:
+                rows = self.db.execute(
+                    "SELECT group_id FROM group_memberships WHERE namespace=? AND user_id=?",
+                    (ns, str(user_id)),
+                ).fetchall()
+                return {str(r["group_id"]) for r in rows}
+            except sqlite3.OperationalError:
+                return set()
+
     def set_document_scope(
         self,
         identifier: str,
@@ -337,6 +624,10 @@ class Catalog:
         owner_user_id: str | None = None,
         sector: str | None = None,
         classification: str | None = None,
+        group_id: str | None = None,
+        deposited_by: str | None = None,
+        deposited_at: str | None = None,
+        deposited_source_sha256: str | None = None,
         tenant_id: str | None = None,
     ) -> None:
         if scope not in ("corporate", "personal", "reference"):
@@ -344,30 +635,180 @@ class Catalog:
         if scope == "personal" and not owner_user_id:
             raise ValueError("Documento pessoal exige proprietário autenticado.")
         ns = self._ns(tenant_id)
+        grp_val = str(group_id).strip() if group_id and str(group_id).strip() else None
+        if grp_val is not None:
+            if scope != "corporate":
+                raise ValueError("Grupos/departamentos só se aplicam a documentos corporativos.")
+            if not self.get_group(grp_val, tenant_id=ns):
+                raise ValueError("Grupo indicado não existe neste ambiente.")
         owner_val = str(owner_user_id) if scope == "personal" else None
         sec_val = str(sector).strip()[:120] if sector else None
         cls_val = str(classification).strip()[:64] if classification else None
         with self.transaction() as db:
             db.execute(
-                """INSERT INTO document_scopes(document_id, namespace, scope, owner_user_id, sector, classification, created_at)
-                   VALUES(?,?,?,?,?,?,?)
+                """INSERT INTO document_scopes(document_id, namespace, scope, owner_user_id, sector, classification, group_id, deposited_by, deposited_at, deposited_source_sha256, created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(document_id) DO UPDATE SET
                      scope=excluded.scope,
                      owner_user_id=excluded.owner_user_id,
                      sector=excluded.sector,
-                     classification=excluded.classification""",
-                (identifier, ns, scope, owner_val, sec_val, cls_val, now()),
+                     classification=excluded.classification,
+                     group_id=excluded.group_id,
+                     deposited_by=COALESCE(excluded.deposited_by, document_scopes.deposited_by),
+                     deposited_at=COALESCE(excluded.deposited_at, document_scopes.deposited_at),
+                     deposited_source_sha256=COALESCE(excluded.deposited_source_sha256, document_scopes.deposited_source_sha256)""",
+                (
+                    identifier, ns, scope, owner_val, sec_val, cls_val, grp_val,
+                    deposited_by, deposited_at, deposited_source_sha256, now(),
+                ),
             )
 
+    def list_personal_documents_for_owner(
+        self,
+        owner_user_id: str,
+        *,
+        tenant_id: str | None = None,
+    ) -> list[dict]:
+        """Internal helper strictly for owner operations and certified offboarding export/erasure."""
+        ns = self._ns(tenant_id)
+        return [
+            r for r in self.list(tenant_id=ns)
+            if r.get("scope") == "personal" and str(r.get("owner_user_id") or "") == str(owner_user_id)
+        ]
+
+    def count_corporate_deposited_by(self, user_id: str, *, tenant_id: str | None = None) -> int:
+        ns = self._ns(tenant_id)
+        with self.lock:
+            try:
+                row = self.db.execute(
+                    "SELECT COUNT(*) AS c FROM document_scopes WHERE namespace=? AND scope='corporate' AND deposited_by=?",
+                    (ns, str(user_id)),
+                ).fetchone()
+                return int(row["c"] if row else 0)
+            except sqlite3.OperationalError:
+                return 0
+
+    def purge_document_versions_dir(self, document_id: str, *, tenant_id: str | None = None) -> None:
+        import shutil
+
+        ns = self._ns(tenant_id)
+        vdir = safe_tenant_path(self.data_dir, ns, "versions", str(document_id))
+        if vdir.is_dir():
+            shutil.rmtree(vdir, ignore_errors=True)
+
+    def record_erasure_tombstone(
+        self,
+        user_id: str,
+        *,
+        certificate_id: str,
+        erased_at: str,
+        executed_by: str,
+        export_zip_sha256: str | None,
+        deleted_doc_ids: list[str],
+        tenant_id: str | None = None,
+    ) -> None:
+        import json as _json
+
+        ns = self._ns(tenant_id)
+        with self.transaction() as db:
+            db.execute(
+                """INSERT INTO vault_erasure_tombstones(namespace, user_id, certificate_id, erased_at, executed_by, export_zip_sha256, deleted_doc_ids_json)
+                   VALUES(?,?,?,?,?,?,?)
+                   ON CONFLICT(namespace, user_id) DO UPDATE SET
+                     certificate_id=excluded.certificate_id,
+                     erased_at=excluded.erased_at,
+                     executed_by=excluded.executed_by,
+                     export_zip_sha256=excluded.export_zip_sha256,
+                     deleted_doc_ids_json=excluded.deleted_doc_ids_json""",
+                (ns, str(user_id), str(certificate_id), str(erased_at), str(executed_by), export_zip_sha256, _json.dumps(list(deleted_doc_ids))),
+            )
+
+    def list_erasure_tombstones(self, *, tenant_id: str | None = None) -> list[dict]:
+        import json as _json
+
+        ns = self._ns(tenant_id)
+        with self.lock:
+            try:
+                rows = self.db.execute(
+                    "SELECT user_id, certificate_id, erased_at, executed_by, export_zip_sha256, deleted_doc_ids_json FROM vault_erasure_tombstones WHERE namespace=?",
+                    (ns,),
+                ).fetchall()
+                return [
+                    {
+                        "user_id": str(r["user_id"]),
+                        "certificate_id": str(r["certificate_id"]),
+                        "erased_at": str(r["erased_at"]),
+                        "executed_by": str(r["executed_by"]),
+                        "export_zip_sha256": r["export_zip_sha256"],
+                        "deleted_doc_ids": _json.loads(r["deleted_doc_ids_json"] or "[]"),
+                    }
+                    for r in rows
+                ]
+            except sqlite3.OperationalError:
+                return []
+
+    def apply_erasure_tombstones(self, *, tenant_id: str | None = None) -> list[str]:
+        """Re-enforce erasure tombstones after backup restore so deleted vault data never resurrects."""
+        ns = self._ns(tenant_id)
+        purged_ids: list[str] = []
+        for tomb in self.list_erasure_tombstones(tenant_id=ns):
+            uid = tomb["user_id"]
+            for row in self.list_personal_documents_for_owner(uid, tenant_id=ns):
+                try:
+                    self.path(row, tenant_id=ns).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                self.purge_document_versions_dir(row["id"], tenant_id=ns)
+                self.remove(row["id"], actor="tombstone_guard", tenant_id=ns)
+                purged_ids.append(str(row["id"]))
+        return purged_ids
+
+    def set_document_group(
+        self,
+        identifier: str,
+        group_id: str | None,
+        *,
+        tenant_id: str | None = None,
+    ) -> dict:
+        ns = self._ns(tenant_id)
+        row = self.get(identifier, tenant_id=ns)
+        if not row:
+            raise KeyError("Documento não encontrado.")
+        if (row.get("scope") or "corporate") != "corporate":
+            raise ValueError("Grupos/departamentos só se aplicam a documentos corporativos.")
+        grp_val = str(group_id).strip() if group_id and str(group_id).strip() else None
+        if grp_val is not None and not self.get_group(grp_val, tenant_id=ns):
+            raise ValueError("Grupo indicado não existe neste ambiente.")
+        self.set_document_scope(
+            identifier,
+            scope="corporate",
+            owner_user_id=None,
+            sector=row.get("sector"),
+            classification=row.get("classification"),
+            group_id=grp_val,
+            tenant_id=ns,
+        )
+        return self.get(identifier, tenant_id=ns)  # type: ignore[return-value]
+
     @staticmethod
-    def can_access(row: dict | None, *, user_id: str | None) -> bool:
+    def can_access(
+        row: dict | None,
+        *,
+        user_id: str | None,
+        user_group_ids: set[str] | None = None,
+    ) -> bool:
         if not row:
             return False
         scope = row.get("scope") or "corporate"
-        if scope in ("corporate", "reference"):
+        if scope == "reference":
             return True
         if scope == "personal":
             return bool(user_id and row.get("owner_user_id") == user_id)
+        if scope == "corporate":
+            req_group = row.get("group_id")
+            if not req_group:
+                return True
+            return bool(user_group_ids and str(req_group) in user_group_ids)
         return False
 
     @staticmethod
@@ -387,11 +828,17 @@ class Catalog:
         tenant_id: str | None = None,
         user_id: str | None = None,
         scope_filter: str = "all",
+        user_group_ids: set[str] | None = None,
     ) -> list[dict]:
+        resolved_groups = (
+            user_group_ids
+            if user_group_ids is not None
+            else (self.user_group_ids(user_id, tenant_id=tenant_id) if user_id else set())
+        )
         rows = self.list(tenant_id=tenant_id)
         visible: list[dict] = []
         for row in rows:
-            if not self.can_access(row, user_id=user_id):
+            if not self.can_access(row, user_id=user_id, user_group_ids=resolved_groups):
                 continue
             row_scope = row.get("scope") or "corporate"
             if scope_filter in ("corporate", "personal", "reference") and row_scope != scope_filter:

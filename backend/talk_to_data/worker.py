@@ -42,7 +42,15 @@ class Worker:
                 await self.upstream.cleanup(row["id"], tenant_id=row_ns)
             if self.knowledge_repo is not None:
                 try:
-                    self.knowledge_repo.deactivate_document_chunks(row_ns, row["id"])
+                    if hasattr(self.knowledge_repo, "purge_document_knowledge"):
+                        self.knowledge_repo.purge_document_knowledge(row_ns, row["id"])
+                    else:
+                        self.knowledge_repo.deactivate_document_chunks(row_ns, row["id"])
+                except Exception:
+                    pass
+            if hasattr(self.catalog, "purge_document_versions_dir"):
+                try:
+                    self.catalog.purge_document_versions_dir(row["id"], tenant_id=row_ns)
                 except Exception:
                     pass
             self.catalog.path(row, tenant_id=row_ns).unlink(missing_ok=True)

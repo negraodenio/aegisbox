@@ -10,7 +10,7 @@ Todos os colaboradores têm autonomia total nas ferramentas de produtividade; ap
 
 | Funcionalidade | Utilizador (`USER`) | Administrador (`ADMIN`) |
 |---|---|---|
-| Chat soberano, `amalia-9b` / `ministral-3:3b`, Prompts & Marcadores | Permitido | Permitido |
+| Chat soberano, `amalia-9b`, Prompts & Marcadores | Permitido | Permitido |
 | `Meus Documentos`, Raio-X, Validar Compliance & Parecer `.DOCX` | Permitido | Permitido |
 | Estúdio Documental (criar, editar, comparar & exportar `.DOCX`) | Permitido | Permitido |
 | Carregar / remover ficheiros na **`Base Corporativa`** | Bloqueado | **Exclusivo** |
@@ -35,7 +35,7 @@ Para instalações definitivas em servidor ou Micro-PC Debian/Linux, a edição 
 1. **Fecho controlado do registo (`close-registration.sh`)**: após criar o primeiro administrador no `first-boot-setup.sh`, fecha o registo aberto por HTTP e persiste o estado contra reinícios.
 2. **Caddy HTTPS integrado (`compose.linux.yaml`)**: proxy reverso automático com TLS pronto para rede interna sem configuração manual complexa.
 3. **Recuperação automática (`systemd` + BIOS)**: `aegisbox.service`, `aegisbox-watchdog.timer` e `aegisbox-backup.timer` garantem monitorização e reinício dos serviços, devendo a BIOS ser configurada com **`Restore on AC Power Loss → Power On`**.
-4. **Dimensionamento sem GPU**: `16 GB RAM` serve cenários de entrada (`Economy`), enquanto **`32 GB DDR5 Dual-Channel`** é o recomendado para correr `amalia-9b`, `ministral-3:3b` e `bge-m3` em RAM com fluidez.
+4. **Dimensionamento & Offload iGPU**: **`32 GB DDR5 dual-channel`** é o padrão (`amalia-9b Q5_K_M`), **`64 GB`** é o tier Pro (`Q8_0`) e `16 GB` fica para hardware limitado (`Q4_K_M`). Use `compose.igpu.yaml` (Vulkan/ROCm) e confirme com `ollama ps` que não está `100% CPU`.
 
 ---
 

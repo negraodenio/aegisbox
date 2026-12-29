@@ -58,11 +58,16 @@ class Auth:
         data = data.get("user", data)
         if not isinstance(data, dict):
             raise HTTPException(502, "Resposta de autenticação inválida.")
+        if data.get("suspended") is True:
+            raise HTTPException(401, "Esta conta foi suspensa. Contacte o administrador.")
         identifier = data.get("_id", data.get("id"))
         if not isinstance(identifier, str) or not USER_ID.fullmatch(identifier):
             raise HTTPException(502, "Identificador de utilizador inválido.")
-        return {"id": identifier, "name": str(data.get("name") or data.get("username") or "Utilizador")[:200],
+        user_obj = {"id": identifier, "name": str(data.get("name") or data.get("username") or "Utilizador")[:200],
                 "email": str(data.get("email") or "")[:320], "role": str(data.get("role") or "USER")[:40]}
+        if "twoFactorEnabled" in data:
+            user_obj["two_factor_enabled"] = bool(data["twoFactorEnabled"])
+        return user_obj
 
     async def verify_token(self, token):
         try:

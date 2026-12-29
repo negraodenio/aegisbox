@@ -114,7 +114,20 @@ export default function ModelsSection({
 }) {
   const [busyModel, setBusyModel] = useState('');
   const [message, setMessage] = useState('');
+  const isEditionScoped = Boolean(data.edition || data.sovereign_catalog);
   const mistralBadge = statusInfo(data.mistral_readiness.status);
+  const editionLabel =
+    data.edition === 'pt'
+      ? 'Edição Portugal · AMALIA 9B (Apache 2.0)'
+      : data.edition_policy?.label
+        ? `Edição ${data.edition_policy.label}`
+        : 'Catálogo Soberano Europeu & Portugal (Mistral · AMALIA · Teuken Commercial)';
+  const offloadLabel =
+    data.igpu_offload_status === 'gpu_offload'
+      ? 'Offload GPU/iGPU ativo'
+      : data.igpu_offload_status === 'cpu_only'
+        ? '100% CPU (ative Vulkan/ROCm para maior velocidade)'
+        : 'Sem modelo carregado em memória';
 
   const handleSetActive = async (name: string) => {
     setBusyModel(name);
@@ -171,16 +184,25 @@ export default function ModelsSection({
             <Sparkles className="text-text-secondary h-5 w-5" />
             <div>
               <h2 className="font-semibold">
-                Catálogo Soberano Europeu & Portugal (Mistral · AMALIA · Teuken Commercial)
+                {editionLabel}
               </h2>
               <p className="text-text-secondary mt-0.5 text-xs">
-                Apenas modelos Apache 2.0 aprovados para uso comercial na UE e em Portugal. Variantes não comerciais (ex.: Teuken v0.6 CC-BY-NC-4.0) e LLMs fora da UE ficam excluídos da vitrine comercial.
+                {isEditionScoped && data.edition_policy
+                  ? data.edition_policy.preservation_policy
+                  : 'Apenas modelos Apache 2.0 aprovados para uso comercial na UE e em Portugal. Variantes não comerciais (ex.: Teuken v0.6 CC-BY-NC-4.0) e LLMs fora da UE ficam excluídos da vitrine comercial.'}
               </p>
             </div>
           </div>
-          <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${mistralBadge.badgeClass}`}>
-            {mistralBadge.label}
-          </span>
+          {isEditionScoped ? (
+            <span className="rounded-full border border-teal-500/30 bg-teal-500/10 px-2.5 py-0.5 text-xs font-medium text-teal-700 dark:text-teal-300">
+              {data.edition ? `Edição ${data.edition.toUpperCase()}` : 'Edição Ativa'}
+              {data.amalia_quant ? ` · ${data.amalia_quant}` : ''}
+            </span>
+          ) : (
+            <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${mistralBadge.badgeClass}`}>
+              {mistralBadge.label}
+            </span>
+          )}
         </div>
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
           {(
@@ -257,14 +279,20 @@ export default function ModelsSection({
             </div>
           ))}
         </div>
-        <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
           <div className="border-border-light rounded-lg border p-3">
             <div className="text-text-secondary">Modelo Chat Principal (Talk to Data)</div>
             <div className="mt-1 font-medium">{data.configured_chat_model}</div>
           </div>
           <div className="border-border-light rounded-lg border p-3">
-            <div className="text-text-secondary">Política Comercial UE & Portugal</div>
-            <div className="mt-1 font-medium">{data.mistral_readiness.preservation_policy}</div>
+            <div className="text-text-secondary">Execução / Offload (`ollama ps`)</div>
+            <div className="mt-1 font-medium">{offloadLabel}</div>
+          </div>
+          <div className="border-border-light rounded-lg border p-3">
+            <div className="text-text-secondary">Política Comercial da Edição</div>
+            <div className="mt-1 font-medium">
+              {data.edition_policy?.preservation_policy ?? data.mistral_readiness.preservation_policy}
+            </div>
           </div>
         </div>
       </section>

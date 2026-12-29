@@ -14,8 +14,13 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Inches, Pt, RGBColor
 
+from ..editions import enforce_edition_chat_model
 from .chunking import load_document_pages
-from .doc_intel import DISCLAIMER_DOC_INTEL
+from .doc_intel import (
+    DISCLAIMER_DOC_INTEL,
+    analyze_document_content,
+    compute_clause_diffs,
+)
 
 DOCUMENT_TEMPLATES: tuple[dict[str, Any], ...] = (
     {
@@ -115,17 +120,132 @@ FRAMEWORK_CLAUSES: dict[str, tuple[str, str]] = {
     ),
 }
 
+FRAMEWORK_CLAUSE_METADATA: dict[str, dict[str, str]] = {
+    "RGPD": {
+        "version": "2.1.0",
+        "updated_at": "2026-12-29",
+        "revision_note": "Alinhamento Art. 28.º RGPD, Lei n.º 58/2019 e prazos 24h/72h CNPD.",
+    },
+    "NIS2": {
+        "version": "2.1.0",
+        "updated_at": "2026-12-29",
+        "revision_note": "Controlos técnicos Diretiva (UE) 2022/2555 e alerta precoce 24h/72h CNCS.",
+    },
+    "DORA": {
+        "version": "2.1.0",
+        "updated_at": "2026-12-29",
+        "revision_note": "SLA, continuidade RTO/RPO, notificação inicial 4h e exit strategy.",
+    },
+    "AI_ACT": {
+        "version": "2.1.0",
+        "updated_at": "2026-12-29",
+        "revision_note": "Supervisão humana, transparência e proibição de treino externo (Reg. UE 2024/1689).",
+    },
+    "LABOUR_PT": {
+        "version": "2.1.0",
+        "updated_at": "2026-12-29",
+        "revision_note": "Código do Trabalho PT: teletrabalho, equipamentos, despesas, SST e desligamento.",
+    },
+    "GOVERNANCE_ISO27001": {
+        "version": "2.1.0",
+        "updated_at": "2026-12-29",
+        "revision_note": "Sigilo, menor privilégio, revisão anual formal e evidências SHA-256.",
+    },
+}
+
+PLACEHOLDER_RE = re.compile(r"\[PREENCHER:[^\]]+\]", re.IGNORECASE)
+
 _VALID_TEMPLATE_IDS = {t["id"] for t in DOCUMENT_TEMPLATES}
 _VALID_FW_IDS = {f["id"] for f in STUDIO_FRAMEWORKS}
 
 
+def find_unfilled_placeholders(text: str) -> list[str]:
+    """Return deduplicated [PREENCHER: ...] markers in order of appearance."""
+    seen: list[str] = []
+    seen_low: set[str] = set()
+    for match in PLACEHOLDER_RE.finditer(text or ""):
+        token = match.group(0).strip()
+        low = token.lower()
+        if low not in seen_low:
+            seen_low.add(low)
+            seen.append(token)
+    return seen
+
+
+def get_clause_versions(frameworks: list[str]) -> list[dict[str, str]]:
+    """Return version provenance metadata for the selected compliance frameworks."""
+    fw_names = {f["id"]: f["name"] for f in STUDIO_FRAMEWORKS}
+    out: list[dict[str, str]] = []
+    for fw_id in frameworks:
+        meta = FRAMEWORK_CLAUSE_METADATA.get(fw_id)
+        if not meta:
+            continue
+        out.append({
+            "framework_id": fw_id,
+            "name": fw_names.get(fw_id, fw_id),
+            "version": meta["version"],
+            "updated_at": meta["updated_at"],
+            "revision_note": meta["revision_note"],
+        })
+    return out
+
+
+def build_reference_annex_markdown(
+    title: str,
+    reference_excerpts: list[dict[str, Any]] | None,
+) -> str | None:
+    """Build a standalone, removable reference annex outside the contract signature body."""
+    if not reference_excerpts:
+        return None
+    ref_lines: list[str] = []
+    for ref in reference_excerpts:
+        pg_lbl = f", pág. {ref['page']}" if ref.get("page") is not None else ""
+        ref_lines.append(f"- **{ref['name']}** ({ref['scope']}{pg_lbl}): {ref['excerpt']}")
+    lines = [
+        "# Anexo Informativo — Base de Referência Consultada",
+        "",
+        f"- **Documento Principal:** {title}",
+        f"- **Data de Consulta:** {date.today().isoformat()}",
+        "",
+        "> *Anexo separado e removível para apoio à revisão interna. Não integra o texto contratual para assinatura.*",
+        "",
+        "## Excertos Consultados no AegisBox",
+        *ref_lines,
+        "",
+    ]
+    return "\n".join(lines).strip() + "\n"
+
+
 def list_studio_catalog() -> dict[str, Any]:
-    """Return available PT-PT templates and supported compliance frameworks."""
+    """Return available PT-PT templates and versioned supported compliance frameworks."""
+    enriched_frameworks: list[dict[str, str]] = []
+    for fw in STUDIO_FRAMEWORKS:
+        meta = FRAMEWORK_CLAUSE_METADATA.get(fw["id"], {})
+        enriched_frameworks.append({
+            **fw,
+            "clause_version": meta.get("version", "1.0.0"),
+            "clause_updated_at": meta.get("updated_at", ""),
+            "clause_revision_note": meta.get("revision_note", ""),
+        })
     return {
         "templates": list(DOCUMENT_TEMPLATES),
-        "frameworks": list(STUDIO_FRAMEWORKS),
+        "frameworks": enriched_frameworks,
         "disclaimer": DISCLAIMER_DOC_INTEL,
     }
+
+
+def _format_forum_clause(raw_foro: str) -> str:
+    cleaned = raw_foro.strip().rstrip(".")
+    if not cleaned:
+        return "[PREENCHER: COMARCA DO FORO COMPETENTE]"
+    low = cleaned.lower()
+    if low.startswith("foro "):
+        return cleaned
+    if low.startswith("comarca "):
+        return f"foro da {cleaned}"
+    if "comarca" in low or "tribunal" in low:
+        return f"foro do {cleaned}" if not low.startswith("foro") else cleaned
+    return f"foro da comarca de {cleaned}"
 
 
 def _build_structured_draft(
@@ -138,15 +258,30 @@ def _build_structured_draft(
     duration_or_value: str,
     extra_notes: str,
     frameworks: list[str],
-    reference_excerpts: list[dict[str, str]],
+    reference_excerpts: list[dict[str, Any]] | None = None,
+    vigencia: str = "",
+    pre_aviso: str = "",
+    valor: str = "",
+    limite_responsabilidade: str = "",
+    foro: str = "",
+    prazo_sanacao: str = "",
 ) -> str:
+    # reference_excerpts is intentionally NOT embedded in the signature body;
+    # callers expose it separately via build_reference_annex_markdown().
+    _ = reference_excerpts
     tpl = next((t for t in DOCUMENT_TEMPLATES if t["id"] == template_id), DOCUMENT_TEMPLATES[0])
     today_iso = date.today().isoformat()
     doc_title = title.strip() or tpl["title"]
     org = company_name.strip() or "Empresa Contratante (Sede na UE)"
     other = counterparty.strip() or "Contraparte / Unidade Responsável"
     goal = objective.strip() or tpl["description"]
-    terms = duration_or_value.strip() or "Vigência de 12 meses, renovável apenas mediante confirmação expressa com pré-aviso de 60 dias."
+    is_contract_tpl = template_id in ("contrato_prestacao_servicos_pt", "acordo_dpa_rgpd", "contrato_teletrabalho_pt")
+    clause_versions = get_clause_versions(frameworks)
+    version_summary = (
+        ", ".join(f"{cv['framework_id']} v{cv['version']} ({cv['updated_at']})" for cv in clause_versions)
+        if clause_versions
+        else "Sem cláusulas de enquadramento selecionadas"
+    )
 
     lines: list[str] = [
         f"# {doc_title}",
@@ -155,7 +290,7 @@ def _build_structured_draft(
         f"- **Data de Emissão:** {today_iso}",
         f"- **Entidade Emitente / Primeira Outorgante:** {org}",
     ]
-    if template_id in ("contrato_prestacao_servicos_pt", "acordo_dpa_rgpd", "contrato_teletrabalho_pt"):
+    if is_contract_tpl:
         lines.append(f"- **Contraparte / Segunda Outorgante:** {other}")
     else:
         lines.append(f"- **Proprietário / Âmbito Aplicável:** {other}")
@@ -163,18 +298,41 @@ def _build_structured_draft(
     fw_display = ", ".join(fw_names.get(fw, fw) for fw in frameworks) if frameworks else "Governação Geral PT/UE"
     lines.extend([
         f"- **Enquadramentos de Compliance Selecionados:** {fw_display}",
+        f"- **Versões das Cláusulas de Compliance:** {version_summary}",
         "",
         "> *Rascunho assistido pelo AegisBox Document Studio. Recomenda-se revisão final jurídica ou de compliance antes de assinatura ou aprovação.*",
         "",
     ])
 
-    if template_id in ("contrato_prestacao_servicos_pt", "acordo_dpa_rgpd", "contrato_teletrabalho_pt"):
+    raw_dur = duration_or_value.strip()
+    if is_contract_tpl:
+        has_vig = bool(vigencia.strip()) or bool(re.search(r"(?:vig[êe]ncia|dura[çc][ãa]o|\b\d+\s+(?:meses|anos|dias)\b)", raw_dur, re.I))
+        has_val = bool(valor.strip()) or bool(re.search(r"(?:valor|pre[çc]o|€|\beur\b|euros?|gratuito|sem custo)", raw_dur, re.I))
+        has_pre = bool(pre_aviso.strip()) or bool(re.search(r"pr[ée]-?aviso", raw_dur, re.I))
+
+        terms_parts: list[str] = []
+        if raw_dur:
+            terms_parts.append(raw_dur.rstrip(".") + ".")
+        if vigencia.strip():
+            terms_parts.append(f"Vigência: {vigencia.strip().rstrip('.')}.")
+        elif not has_vig:
+            terms_parts.append("Vigência: [PREENCHER: VIGÊNCIA CONTRATUAL].")
+        if valor.strip():
+            terms_parts.append(f"Condições financeiras / valor: {valor.strip().rstrip('.')}.")
+        elif not has_val:
+            terms_parts.append("Condições financeiras / valor: [PREENCHER: VALOR E CONDIÇÕES FINANCEIRAS].")
+        if pre_aviso.strip():
+            terms_parts.append(f"Pré-aviso de denúncia ou não renovação: {pre_aviso.strip().rstrip('.')}.")
+        elif not has_pre:
+            terms_parts.append("Pré-aviso de denúncia ou não renovação: [PREENCHER: PRAZO DE PRÉ-AVISO].")
+        terms_text = " ".join(terms_parts)
+
         lines.extend([
             "## Cláusula 1.ª — Objeto e Âmbito",
             f"O presente instrumento tem por objeto: {goal}",
             "",
             "## Cláusula 2.ª — Vigência, Condições Financeiras e Pré-Aviso",
-            f"{terms} Qualquer alteração de âmbito ou preço requer adenda escrita assinada por ambas as Partes.",
+            f"{terms_text} Qualquer alteração de âmbito ou preço requer adenda escrita assinada por ambas as Partes.",
             "",
             "## Cláusula 3.ª — Obrigações de Execução e Níveis de Serviço (SLA)",
             "A execução decorrerá segundo padrões profissionais reconhecidos, com nomeação de pontos de contacto operacionais, "
@@ -182,10 +340,11 @@ def _build_structured_draft(
             "",
         ])
     elif template_id == "checklist_aipd_cnpd":
+        non_contract_terms = vigencia.strip() or raw_dur or "[PREENCHER: VIGÊNCIA E PERIODICIDADE DE REVISÃO]"
         lines.extend([
             "## 1. Descrição Sistemática das Operações de Tratamento",
             f"- **Finalidade e Contexto:** {goal}",
-            f"- **Horizonte / Parâmetros:** {terms}",
+            f"- **Horizonte / Parâmetros:** {non_contract_terms}",
             "- **Categorias de Dados e Titulares:** Identificar explicitamente os dados tratados e confirmar o princípio da minimização (RGPD Art. 5.º).",
             "",
             "## 2. Necessidade, Proporcionalidade e Direitos dos Titulares",
@@ -194,11 +353,12 @@ def _build_structured_draft(
             "",
         ])
     else:
+        non_contract_terms = vigencia.strip() or raw_dur or "[PREENCHER: VIGÊNCIA E PERIODICIDADE DE REVISÃO]"
         lines.extend([
             "## 1. Objetivo, Âmbito e Responsabilidades",
             f"**Objetivo:** {goal}",
             "",
-            f"**Aplicação e Revisão:** {terms} O proprietário documental garante revisão anual obrigatória e formação das equipas abrangidas.",
+            f"**Aplicação e Revisão:** {non_contract_terms} O proprietário documental garante revisão formal periódica e formação das equipas abrangidas.",
             "",
             "## 2. Regras Operacionais e Controlos Obrigatórios",
             "- Aplicar princípio do menor privilégio no acesso a sistemas, documentos e dados corporativos.",
@@ -207,25 +367,29 @@ def _build_structured_draft(
             "",
         ])
 
-    is_contract_tpl = template_id in ("contrato_prestacao_servicos_pt", "acordo_dpa_rgpd", "contrato_teletrabalho_pt")
     clause_num = 4 if is_contract_tpl else 3
     for fw_id in frameworks:
         if fw_id in FRAMEWORK_CLAUSES:
             heading, body = FRAMEWORK_CLAUSES[fw_id]
+            meta = FRAMEWORK_CLAUSE_METADATA.get(fw_id)
             prefix = f"Cláusula {clause_num}.ª" if is_contract_tpl else f"{clause_num}."
-            lines.extend([
-                f"## {prefix} — {heading}",
-                body,
-                "",
-            ])
+            lines.append(f"## {prefix} — {heading}")
+            if meta:
+                lines.append(
+                    f"_Cláusula padrão {fw_id} v{meta['version']} (revista em {meta['updated_at']}) — {meta['revision_note']}_"
+                )
+            lines.extend([body, ""])
             clause_num += 1
 
-    if template_id in ("contrato_prestacao_servicos_pt", "acordo_dpa_rgpd", "contrato_teletrabalho_pt"):
+    if is_contract_tpl:
+        cap_text = limite_responsabilidade.strip().rstrip(".") or "[PREENCHER: LIMITE DE RESPONSABILIDADE CONTRATUAL]"
+        cure_text = prazo_sanacao.strip().rstrip(".") or "[PREENCHER: PRAZO DE SANAÇÃO DE INCUMPRIMENTO]"
+        forum_text = _format_forum_clause(foro)
         lines.extend([
             f"## Cláusula {clause_num}.ª — Responsabilidade, Cessação e Foro Competente",
-            "1. Salvo dolo, culpa grave ou obrigação legal inderrogável, a responsabilidade contratual agregada encontra-se limitada ao valor anual do contrato.",
-            "2. O contrato pode ser resolvido por incumprimento grave não sanado no prazo de 15 dias úteis após interpelação escrita.",
-            "3. O presente contrato rege-se pela lei portuguesa, sendo competente o foro da comarca da sede da Primeira Outorgante, com renúncia expressa a qualquer outro.",
+            f"1. Salvo dolo, culpa grave ou obrigação legal inderrogável, a responsabilidade contratual agregada encontra-se {cap_text}.",
+            f"2. O contrato pode ser resolvido por incumprimento grave não sanado no prazo de {cure_text} após interpelação escrita.",
+            f"3. O presente contrato rege-se pela lei portuguesa, sendo competente o {forum_text}, com renúncia expressa a qualquer outro.",
             "",
         ])
 
@@ -233,17 +397,6 @@ def _build_structured_draft(
         lines.extend([
             "## Notas Específicas & Requisitos Adicionais",
             extra_notes.strip(),
-            "",
-        ])
-
-    if reference_excerpts:
-        ref_lines = []
-        for ref in reference_excerpts:
-            pg_lbl = f", pág. {ref['page']}" if ref.get("page") is not None else ""
-            ref_lines.append(f"- **{ref['name']}** ({ref['scope']}{pg_lbl}): {ref['excerpt']}")
-        lines.extend([
-            "## Base de Referência Consultada no AegisBox",
-            *ref_lines,
             "",
         ])
 
@@ -323,6 +476,217 @@ def extract_relevant_reference_excerpts(
     return results
 
 
+REFINEMENT_NUM_CTX_BY_PROFILE: dict[str, int] = {
+    "entry_16gb": 8192,
+    "mid_32gb": 16384,
+    "enterprise_64gb": 16384,
+}
+
+_FRAMEWORK_REQUIRED_MARKERS: dict[str, list[tuple[tuple[str, ...], str]]] = {
+    "RGPD": [
+        (("rgpd", "2016/679"), "RGPD / Regulamento (UE) 2016/679"),
+        (("58/2019",), "Lei n.º 58/2019"),
+    ],
+    "NIS2": [
+        (("nis2", "2022/2555"), "Diretiva (UE) 2022/2555 (NIS2)"),
+    ],
+    "DORA": [
+        (("dora", "2022/2554"), "Regulamento (UE) 2022/2554 (DORA)"),
+    ],
+    "AI_ACT": [
+        (("2024/1689", "ai act"), "Regulamento (UE) 2024/1689 (EU AI Act)"),
+    ],
+    "LABOUR_PT": [
+        (("código do trabalho", "codigo do trabalho", "teletrabalho"), "Código do Trabalho / Teletrabalho"),
+    ],
+    "GOVERNANCE_ISO27001": [
+        (("27001", "confidencialidade"), "ISO/IEC 27001 / Confidencialidade"),
+    ],
+}
+
+
+def refinement_num_ctx_for_profile(profile: str | None) -> int:
+    norm = (profile or "mid_32gb").strip().lower().replace("-", "_")
+    return REFINEMENT_NUM_CTX_BY_PROFILE.get(norm, 16384)
+
+
+def _split_markdown_sections(markdown_text: str) -> tuple[str, list[tuple[str, str]]]:
+    """Split a Markdown draft into preamble (before first '## ') and (heading_line, body) sections."""
+    lines = (markdown_text or "").splitlines()
+    preamble_lines: list[str] = []
+    sections: list[tuple[str, str]] = []
+    cur_heading: str | None = None
+    cur_body: list[str] = []
+    for line in lines:
+        if line.startswith("## "):
+            if cur_heading is None:
+                preamble_lines = cur_body
+            else:
+                sections.append((cur_heading, "\n".join(cur_body).strip()))
+            cur_heading = line.strip()
+            cur_body = []
+        else:
+            cur_body.append(line)
+    if cur_heading is None:
+        preamble_lines = cur_body
+    else:
+        sections.append((cur_heading, "\n".join(cur_body).strip()))
+    return "\n".join(preamble_lines).strip(), sections
+
+
+def _extract_norm_deadlines(text: str) -> set[str]:
+    found: set[str] = set()
+    for m in re.finditer(r"\b([0-9]{1,4})\s+(horas?|dias?\s+úteis|dias?\s+uteis|dias?|meses|mês|mes|anos?)\b", text or "", re.IGNORECASE):
+        num = m.group(1)
+        unit = re.sub(r"\s+", " ", m.group(2).lower().replace("úteis", "uteis").replace("mês", "mes"))
+        found.add(f"{num} {unit}")
+    return found
+
+
+def _extract_norm_amounts(text: str) -> set[str]:
+    found: set[str] = set()
+    for m in re.finditer(r"(?:€\s*([0-9][0-9.\s]*(?:,[0-9]{2})?)|([0-9][0-9.\s]*(?:,[0-9]{2})?)\s*(?:EUR|euros?))", text or "", re.IGNORECASE):
+        raw = m.group(1) or m.group(2) or ""
+        norm = re.sub(r"[.\s]+", "", raw).lower()
+        if norm:
+            found.add(norm)
+    return found
+
+
+def _extract_norm_percentages(text: str) -> set[str]:
+    return {re.sub(r"\s+", "", m.group(1)).replace(".", ",") for m in re.finditer(r"\b([0-9]{1,3}(?:[.,][0-9]{1,2})?)\s*%", text or "")}
+
+
+class _EphemeralDocIntelRepo:
+    """Zero-DB duck-typed adapter so validate_refined_draft reuses doc_intel rules verbatim."""
+
+    def list_entities(self, *_args: Any, **_kwargs: Any) -> tuple[list[dict[str, Any]], int]:
+        return [], 0
+
+    def list_relationships(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    def search_evidence_lexical(self, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    def save_doc_intel_analysis(self, _tid: str, **kwargs: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        return {"summary": kwargs.get("summary") or {}}, list(kwargs.get("findings") or [])
+
+
+def _critical_findings_keys(text: str, document_name: str, template_id: str) -> set[tuple[str, str]]:
+    review_type = (
+        "contract"
+        if template_id in ("contrato_prestacao_servicos_pt", "acordo_dpa_rgpd", "contrato_teletrabalho_pt")
+        else "auto"
+    )
+    res = analyze_document_content(
+        repo=_EphemeralDocIntelRepo(),  # type: ignore[arg-type]
+        tenant_id="ttd-" + ("0" * 32),
+        document_id="ephemeral-validation",
+        document_name=document_name,
+        text=text,
+        review_type=review_type,
+        requested_by="studio_validator",
+        catalog=None,
+    )
+    keys: set[tuple[str, str]] = set()
+    for f in res["findings"]:
+        cat = str(f.get("category") or "").upper()
+        sev = str(f.get("severity") or "").lower()
+        if cat in ("OBJECTIVE_ERROR", "INCONSISTENCY") or sev in ("high", "critical"):
+            keys.add((cat, str(f.get("section_reference") or "")))
+    return keys
+
+
+def validate_refined_draft(
+    deterministic_text: str,
+    candidate_text: str,
+    *,
+    frameworks: list[str],
+    template_id: str,
+    document_name: str = "rascunho.md",
+) -> dict[str, Any]:
+    """Deterministically verify that AI refinement kept every clause, deadline, value, law, and forum."""
+    reasons: list[str] = []
+    if not isinstance(candidate_text, str) or len(candidate_text.strip()) < 100:
+        return {"accepted": False, "reasons": ["Proposta refinada vazia ou demasiado curta."]}
+
+    _, det_secs = _split_markdown_sections(deterministic_text)
+    _, cand_secs = _split_markdown_sections(candidate_text)
+    det_non_ref = [h for h, _ in det_secs if not h.lower().startswith("## base de referência")]
+    cand_non_ref = [h for h, _ in cand_secs if not h.lower().startswith("## base de referência")]
+    if len(cand_non_ref) < len(det_non_ref):
+        reasons.append(
+            f"Secções/cláusulas obrigatórias omitidas (esperadas {len(det_non_ref)}, encontradas {len(cand_non_ref)})."
+        )
+
+    cand_low = candidate_text.lower()
+    det_low = deterministic_text.lower()
+
+    for fw in frameworks:
+        for alt_markers, label in _FRAMEWORK_REQUIRED_MARKERS.get(fw, []):
+            if any(m in det_low for m in alt_markers) and not any(m in cand_low for m in alt_markers):
+                reasons.append(f"Referência obrigatória do enquadramento {fw} removida ou alterada: {label}.")
+
+    det_deadlines = _extract_norm_deadlines(deterministic_text)
+    cand_deadlines = _extract_norm_deadlines(candidate_text)
+    missing_deadlines = sorted(det_deadlines - cand_deadlines)
+    if missing_deadlines:
+        reasons.append(f"Prazo(s) do rascunho determinístico alterado(s) ou omitido(s): {', '.join(missing_deadlines[:6])}.")
+
+    det_amounts = _extract_norm_amounts(deterministic_text)
+    cand_amounts = _extract_norm_amounts(candidate_text)
+    missing_amounts = sorted(det_amounts - cand_amounts)
+    if missing_amounts:
+        reasons.append(f"Valor(es) monetário(s) alterado(s) ou omitido(s): {', '.join(missing_amounts[:6])}.")
+
+    det_pcts = _extract_norm_percentages(deterministic_text)
+    cand_pcts = _extract_norm_percentages(candidate_text)
+    missing_pcts = sorted(det_pcts - cand_pcts)
+    if missing_pcts:
+        reasons.append(f"Percentagem(ns) alterada(s) ou omitida(s): {', '.join(missing_pcts[:6])}.")
+
+    if "lei portuguesa" in det_low and "lei portuguesa" not in cand_low:
+        reasons.append("Cláusula de lei aplicável portuguesa removida.")
+    if "foro" in det_low:
+        det_forum_clauses = [
+            re.sub(r"\s+", " ", m.group(0).lower()).strip()
+            for m in re.finditer(r"foro\s+da\s+comarca\s+[^.;\n]+", det_low)
+        ]
+        cand_flat = re.sub(r"\s+", " ", cand_low)
+        if det_forum_clauses:
+            for fc in det_forum_clauses:
+                if fc not in cand_flat:
+                    reasons.append(f"Cláusula de foro competente alterada ou removida: '{fc}'.")
+        elif "foro" not in cand_low:
+            reasons.append("Cláusula de foro competente removida.")
+
+    # Ensure every [PREENCHER: ...] placeholder stays verbatim (AI must never invent or drop them)
+    det_placeholders = find_unfilled_placeholders(deterministic_text)
+    cand_placeholders_low = {p.lower() for p in find_unfilled_placeholders(candidate_text)}
+    missing_placeholders = [p for p in det_placeholders if p.lower() not in cand_placeholders_low]
+    if missing_placeholders:
+        reasons.append(
+            f"Marcador(es) [PREENCHER: ...] removido(s) ou preenchido(s) sem decisão humana: {', '.join(missing_placeholders[:6])}."
+        )
+
+    # Ensure AI never re-injects reference excerpts inside the contract signature body
+    if any(h.lower().startswith("## base de referência") for h, _ in cand_secs) and not any(
+        h.lower().startswith("## base de referência") for h, _ in det_secs
+    ):
+        reasons.append("Proposta refinada inseriu secção de base de referência dentro do corpo contratual.")
+
+    # Re-run doc_intel rules: reject any newly introduced critical/objective error (e.g., revoked Lei 67/98)
+    det_crit = _critical_findings_keys(deterministic_text, document_name, template_id)
+    cand_crit = _critical_findings_keys(candidate_text, document_name, template_id)
+    new_crit = sorted(cand_crit - det_crit)
+    if new_crit:
+        labels = ", ".join(f"{cat}: {sec}" for cat, sec in new_crit[:4])
+        reasons.append(f"Validador doc_intel detetou nova(s) inconformidade(s) crítica(s): {labels}.")
+
+    return {"accepted": len(reasons) == 0, "reasons": reasons}
+
+
 async def generate_document_draft(
     *,
     template_id: str,
@@ -331,6 +695,12 @@ async def generate_document_draft(
     counterparty: str = "",
     objective: str = "",
     duration_or_value: str = "",
+    vigencia: str = "",
+    pre_aviso: str = "",
+    valor: str = "",
+    limite_responsabilidade: str = "",
+    foro: str = "",
+    prazo_sanacao: str = "",
     extra_notes: str = "",
     frameworks: list[str] | None = None,
     reference_docs: list[dict[str, Any]] | None = None,
@@ -338,8 +708,13 @@ async def generate_document_draft(
     ollama_url: str = "",
     chat_model: str = "",
     http_client: Any | None = None,
+    edition: str = "pt",
+    allow_eurollm: bool = False,
+    strict_edition_models: bool = False,
+    deployment_profile: str = "mid_32gb",
+    refinement_num_ctx: int | None = None,
 ) -> dict[str, Any]:
-    """Generate a compliant PT-PT draft with relevant reference excerpts and optional local Ollama enhancement."""
+    """Generate a compliant PT-PT draft with no hidden defaults, separate reference annex, and validated AI refinement."""
     eff_tpl_id = template_id if template_id in _VALID_TEMPLATE_IDS else DOCUMENT_TEMPLATES[0]["id"]
     tpl_meta = next(t for t in DOCUMENT_TEMPLATES if t["id"] == eff_tpl_id)
     eff_frameworks = [fw for fw in (frameworks if frameworks is not None else tpl_meta["default_frameworks"]) if fw in _VALID_FW_IDS]
@@ -353,6 +728,12 @@ async def generate_document_draft(
         counterparty,
         objective,
         duration_or_value,
+        vigencia,
+        pre_aviso,
+        valor,
+        limite_responsabilidade,
+        foro,
+        prazo_sanacao,
         extra_notes,
         " ".join(eff_frameworks),
     ])
@@ -367,57 +748,142 @@ async def generate_document_draft(
         duration_or_value=duration_or_value,
         extra_notes=extra_notes,
         frameworks=eff_frameworks,
-        reference_excerpts=excerpts,
+        reference_excerpts=None,
+        vigencia=vigencia,
+        pre_aviso=pre_aviso,
+        valor=valor,
+        limite_responsabilidade=limite_responsabilidade,
+        foro=foro,
+        prazo_sanacao=prazo_sanacao,
     )
 
+    eff_num_ctx = (
+        max(4096, min(int(refinement_num_ctx), 32768))
+        if refinement_num_ctx is not None
+        else refinement_num_ctx_for_profile(deployment_profile)
+    )
     ai_refined = False
+    ai_refinement_status = "not_requested"
+    ai_refinement_reasons: list[str] = []
+    ai_sections_refined = 0
+    ai_proposed_content: str | None = None
+    ai_proposed_diff: list[dict[str, Any]] | None = None
     content = structured
-    if use_ai and http_client is not None and ollama_url and chat_model:
-        ref_context = ""
-        if excerpts:
-            ctx_items = []
-            for r in excerpts:
-                pg_lbl = f", pág. {r['page']}" if r.get("page") is not None else ""
-                ctx_items.append(f"- [{r['name']}{pg_lbl}]: {r['excerpt']}")
-            ref_context = "\n\nEXCERTOS RELEVANTES DA BIBLIOTECA DO CLIENTE (para alinhamento terminológico e factual):\n" + "\n".join(ctx_items)
-        system = (
-            "És um especialista jurídico e de compliance corporativo em Portugal e na União Europeia (PT-PT). "
-            "Melhora a clareza jurídica, precisão e completude do rascunho fornecido em Markdown PT-PT, mantendo TODAS "
-            "as cláusulas obrigatórias dos enquadramentos selecionados, prazos, foro português e o aviso final. "
-            "Não inventes leis revogadas (nunca cites Lei 67/98)."
-        )
-        try:
-            resp = await http_client.post(
-                f"{ollama_url.rstrip('/')}/api/chat",
-                json={
-                    "model": chat_model,
-                    "stream": False,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": f"Aperfeiçoa este rascunho:{ref_context}\n\n{structured}"},
-                    ],
-                    "options": {"num_ctx": 4096, "num_predict": 1200, "temperature": 0.2},
-                },
-                timeout=120.0,
-            )
-            if resp.status_code == 200:
-                ai_text = ((resp.json() or {}).get("message") or {}).get("content") or ""
-                if isinstance(ai_text, str) and len(ai_text.strip()) > 200:
-                    content = ai_text.strip() + "\n"
-                    ai_refined = True
-        except Exception:
-            content = structured
-
     final_title = title.strip() or tpl_meta["title"]
     safe_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", final_title).strip("_")[:64] or eff_tpl_id
+
+    if use_ai:
+        if http_client is None or not ollama_url or not chat_model:
+            ai_refinement_status = "unavailable"
+            ai_refinement_reasons = ["Serviço Ollama não configurado para refinamento; rascunho determinístico mantido."]
+        else:
+            enforce_edition_chat_model(
+                chat_model,
+                edition=edition,
+                allow_eurollm=allow_eurollm,
+                strict=strict_edition_models,
+            )
+            ref_context = ""
+            if excerpts:
+                ctx_items = []
+                for r in excerpts:
+                    pg_lbl = f", pág. {r['page']}" if r.get("page") is not None else ""
+                    ctx_items.append(f"- [{r['name']}{pg_lbl}]: {r['excerpt']}")
+                ref_context = "\n\nEXCERTOS RELEVANTES DA BIBLIOTECA DO CLIENTE (apenas para alinhamento terminológico):\n" + "\n".join(ctx_items)
+
+            system = (
+                "És um especialista jurídico e de compliance corporativo em Portugal e na União Europeia (PT-PT). "
+                "Aperfeiçoa APENAS a secção fornecida em Markdown PT-PT, mantendo o cabeçalho '## ...' intacto, "
+                "todas as referências legais, siglas, prazos, percentagens, valores monetários e foro exatamente iguais. "
+                "Nunca removas nem preenchas por iniciativa própria marcadores [PREENCHER: ...]. "
+                "Não acrescentes anexos ou excertos de referência ao corpo do documento. "
+                "Nunca introduzas leis revogadas (ex.: Lei n.º 67/98). Responde apenas com a secção revista."
+            )
+
+            preamble, sections = _split_markdown_sections(structured)
+            rebuilt_sections: list[str] = []
+            section_errors: list[str] = []
+            for heading, body in sections:
+                if heading.lower().startswith("## base de referência"):
+                    rebuilt_sections.append(f"{heading}\n{body}".strip())
+                    continue
+                sec_block = f"{heading}\n{body}".strip()
+                try:
+                    resp = await http_client.post(
+                        f"{ollama_url.rstrip('/')}/api/chat",
+                        json={
+                            "model": chat_model,
+                            "stream": False,
+                            "messages": [
+                                {"role": "system", "content": system},
+                                {"role": "user", "content": f"Aperfeiçoa apenas esta secção:{ref_context}\n\n{sec_block}"},
+                            ],
+                            "options": {"num_ctx": eff_num_ctx, "num_predict": 1024, "temperature": 0.2},
+                        },
+                        timeout=120.0,
+                    )
+                    if resp.status_code == 200:
+                        ai_text = ((resp.json() or {}).get("message") or {}).get("content") or ""
+                        clean_ai = ai_text.strip() if isinstance(ai_text, str) else ""
+                        if clean_ai:
+                            rebuilt_sections.append(clean_ai)
+                            ai_sections_refined += 1
+                            continue
+                    section_errors.append(f"{heading}: resposta vazia ou HTTP {resp.status_code}")
+                    rebuilt_sections.append(sec_block)
+                except Exception as exc:
+                    section_errors.append(f"{heading}: falha ({type(exc).__name__})")
+                    rebuilt_sections.append(sec_block)
+
+            if ai_sections_refined == 0:
+                ai_refinement_status = "unavailable"
+                ai_refinement_reasons = section_errors or ["O modelo local não devolveu texto utilizável para nenhuma secção."]
+            else:
+                parts = ([preamble] if preamble else []) + rebuilt_sections
+                proposed_content = "\n\n".join(parts).strip() + "\n"
+                validation = validate_refined_draft(
+                    structured,
+                    proposed_content,
+                    frameworks=eff_frameworks,
+                    template_id=eff_tpl_id,
+                    document_name=f"{safe_slug}.md",
+                )
+                if validation["accepted"]:
+                    content = proposed_content
+                    ai_refined = True
+                    ai_refinement_status = "accepted"
+                    ai_refinement_reasons = section_errors
+                else:
+                    content = structured
+                    ai_refined = False
+                    ai_refinement_status = "rejected"
+                    ai_refinement_reasons = validation["reasons"] + section_errors
+                    ai_proposed_content = proposed_content
+                    ai_proposed_diff, _ = compute_clause_diffs(structured, proposed_content)
+
+    annex_md = build_reference_annex_markdown(final_title, excerpts)
+    unfilled = find_unfilled_placeholders(content)
+
     return {
         "template_id": eff_tpl_id,
         "title": final_title,
         "suggested_filename": f"{safe_slug}.md",
         "suggested_docx_filename": f"{safe_slug}.docx",
         "frameworks": eff_frameworks,
+        "clause_versions": get_clause_versions(eff_frameworks),
+        "unfilled_placeholders": unfilled,
+        "ready_for_final_export": len(unfilled) == 0,
         "ai_refined": ai_refined,
+        "ai_refinement_status": ai_refinement_status,
+        "ai_refinement_reasons": ai_refinement_reasons,
+        "ai_refinement_num_ctx": eff_num_ctx,
+        "ai_sections_refined": ai_sections_refined,
+        "ai_proposed_content": ai_proposed_content,
+        "ai_proposed_diff": ai_proposed_diff,
         "reference_count": len(excerpts),
+        "reference_annex_title": "Base de Referência Consultada (Anexo Separado)" if annex_md else None,
+        "reference_annex_markdown": annex_md,
+        "reference_items": excerpts,
         "content": content,
         "disclaimer": DISCLAIMER_DOC_INTEL,
     }

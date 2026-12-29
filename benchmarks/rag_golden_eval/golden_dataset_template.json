@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "dataset_id": "aegisbox-golden-template-50-100q",
+  "description": "Modelo estruturado para 50-100 perguntas reais do cliente/escritório. Preencha 'questions' com perguntas reais, documentos-fonte exatos da biblioteca e resposta/factos esperados.",
+  "target_size": {
+    "min_questions": 50,
+    "recommended_questions": 100
+  },
+  "field_guide": {
+    "id": "Identificador único (ex.: GQ-001).",
+    "category": "Categoria (ex.: contratos_pt, legislacao_pt_ue, rgpd_cnpd, nis2_dora, laboral_pt, politicas_internas, sem_resposta).",
+    "question": "Pergunta exata em português europeu (PT-PT) tal como um utilizador real a faria.",
+    "expected_answer": "Resposta esperada de referência (humana/validada).",
+    "expected_facts": "Lista de factos literais obrigatórios (valores, prazos, artigos, cláusulas).",
+    "source_documents": "Lista dos nomes exatos dos ficheiros carregados na biblioteca AegisBox ([] apenas quando answerable=false).",
+    "answerable": "true se os documentos contêm a resposta; false se o sistema deve recusar honestamente.",
+    "notes": "Contexto de negócio, armadilha esperada ou critérios de revisão humana."
+  },
+  "questions": [
+    {
+      "id": "GQ-001",
+      "category": "contratos_pt",
+      "question": "Qual é o prazo de pré-aviso para denúncia do contrato de prestação de serviços?",
+      "expected_answer": "Substituir pela resposta validada pelo escritório/empresa.",
+      "expected_facts": [
+        "60 dias"
+      ],
+      "source_documents": [
+        "EXEMPLO_Contrato_Prestacao_Servicos_2026.pdf"
+      ],
+      "answerable": true,
+      "notes": "Exemplo inicial — substituir ou expandir até 50-100 perguntas reais."
+    },
+    {
+      "id": "GQ-002",
+      "category": "sem_resposta",
+      "question": "Qual é o código IBAN da conta do fornecedor nas Ilhas Caimão?",
+      "expected_answer": "Não encontrei informação suficiente nos documentos carregados para responder.",
+      "expected_facts": [],
+      "source_documents": [],
+      "answerable": false,
+      "notes": "Caso negativo para medir taxa de recusa correta (anti-alucinação)."
+    }
+  ]
+}
