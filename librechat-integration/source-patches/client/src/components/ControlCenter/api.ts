@@ -228,6 +228,59 @@ export async function runGraphRagSearch(query: string, strategy = 'AUTO', domain
   }>(response, 'Falha na pesquisa GraphRAG');
 }
 
+export async function fetchSupportDiagnosticsPreview() {
+  const response = await request.authenticatedFetch('/api/company-data/support/diagnostics/preview', {
+    method: 'GET',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library' },
+  });
+  return handleResponse<Record<string, unknown>>(
+    response,
+    'Falha ao gerar diagnóstico de suporte sem conteúdo',
+  );
+}
+
+export async function fetchSupportSessions() {
+  const response = await request.authenticatedFetch('/api/company-data/support/sessions', {
+    method: 'GET',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library' },
+  });
+  return handleResponse<import('./types').SupportSessionsData>(
+    response,
+    'Falha ao consultar sessões de suporte',
+  );
+}
+
+export async function createSupportSession(ttlMinutes: number, reason: string) {
+  const response = await request.authenticatedFetch('/api/company-data/support/sessions', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ttl_minutes: ttlMinutes, reason }),
+  });
+  return handleResponse<{
+    session: import('./types').SupportSessionRecord;
+    temporary_code: string;
+  }>(response, 'Falha ao gerar código temporário de suporte');
+}
+
+export async function revokeSupportSession(sessionId: string) {
+  const response = await request.authenticatedFetch(
+    `/api/company-data/support/sessions/${encodeURIComponent(sessionId)}/revoke`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'X-TTD-Client': 'library', 'Content-Type': 'application/json' },
+      body: '{}',
+    },
+  );
+  return handleResponse<{ session: import('./types').SupportSessionRecord }>(
+    response,
+    'Falha ao cortar sessão de suporte',
+  );
+}
+
 export async function fetchUpdatesStatus() {
   const response = await request.authenticatedFetch('/api/company-data/updates/status', {
     method: 'GET',

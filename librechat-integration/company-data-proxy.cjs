@@ -119,6 +119,10 @@ const ROUTES = [
   [/^\/updates\/pending\/[a-zA-Z0-9][a-zA-Z0-9._-]{2,95}\/(?:schedule|approve)$/, ['POST']],
   [/^\/updates\/rollback\/snap-[a-zA-Z0-9-]{8,40}$/, ['POST']],
   [/^\/updates\/notices\/ntc-[a-fA-F0-9]{10}\/ack$/, ['POST']],
+  [/^\/support\/diagnostics\/preview$/, ['GET']],
+  [/^\/support\/sessions$/, ['GET', 'POST']],
+  [/^\/support\/sessions\/access$/, ['POST']],
+  [/^\/support\/sessions\/sup-[a-fA-F0-9]{12}\/revoke$/, ['POST']],
 ];
 const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'content-length', 'cache-control'];
 const MESSAGES = {

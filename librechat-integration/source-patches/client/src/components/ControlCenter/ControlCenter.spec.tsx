@@ -1001,4 +1001,63 @@ describe('ControlCenter v1.0 sections & auth states', () => {
     fireEvent.click(screen.getByRole('button', { name: /Aprovar e instalar/i }));
     await waitFor(() => expect(calls.some((c) => c.url.includes('/updates/pending/usb-content-2.2.1/approve'))).toBe(true));
   });
+
+  it('allows ADMIN to preview content-free diagnostics, issue temp support code, see active banner, and revoke', async () => {
+    const snapshot = sampleSnapshot();
+    let activeSession: Record<string, unknown> | null = null;
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('/support/diagnostics/preview')) {
+        return {
+          ok: true,
+          json: async () => ({
+            schema_version: '1.0',
+            privacy_guarantee: 'Sem conteúdo do cliente.',
+            documents_summary: { total_count: 3, by_status: { ready: 3 } },
+          }),
+        };
+      }
+      if (url.includes('/support/sessions') && init?.method === 'POST' && url.endsWith('/revoke')) {
+        activeSession = null;
+        return { ok: true, json: async () => ({ session: { id: 'sup-0123456789ab', status: 'revoked' } }) };
+      }
+      if (url.includes('/support/sessions') && init?.method === 'POST') {
+        activeSession = {
+          id: 'sup-0123456789ab',
+          status: 'active',
+          code_prefix: 'SUP-AB12-****',
+          created_by: 'admin',
+          reason: 'Verificação',
+          created_at: '2026-12-29T10:00:00Z',
+          expires_at: '2026-12-29T10:30:00Z',
+          access_count: 0,
+        };
+        return { ok: true, json: async () => ({ session: activeSession, temporary_code: 'SUP-AB12-CD34' }) };
+      }
+      if (url.includes('/support/sessions')) {
+        return {
+          ok: true,
+          json: async () => ({
+            active_session: activeSession,
+            sessions: activeSession ? [activeSession] : [],
+          }),
+        };
+      }
+      return { ok: true, json: async () => snapshot };
+    });
+
+    renderControlCenter();
+    await waitFor(() => expect(screen.getByTestId('section-overview')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Suporte & Diagnóstico/i }));
+    await waitFor(() => expect(screen.getByTestId('section-support')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: /Gerar pré-visualização/i }));
+    expect(await screen.findByTestId('support-diagnostics-preview')).toHaveTextContent('Sem conteúdo do cliente.');
+
+    fireEvent.click(screen.getByRole('button', { name: /Gerar código temporário/i }));
+    expect(await screen.findByTestId('support-issued-code')).toHaveTextContent('SUP-AB12-CD34');
+    expect(await screen.findByTestId('active-support-session-banner')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Cortar sessão imediatamente/i }));
+    await waitFor(() => expect(screen.queryByTestId('active-support-session-banner')).not.toBeInTheDocument());
+  });
 });

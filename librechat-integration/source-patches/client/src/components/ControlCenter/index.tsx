@@ -9,6 +9,7 @@ import {
   FileSearch,
   FileText,
   Globe2,
+  LifeBuoy,
   Network,
   RefreshCw,
   Server,
@@ -23,6 +24,7 @@ import {
   fetchControlCenterAudit,
   fetchControlCenterSnapshot,
   fetchSanitizedExport,
+  revokeSupportSession,
   updatePlatformConfig,
 } from './api';
 import AISecuritySection from './sections/AISecuritySection';
@@ -37,9 +39,10 @@ import ModelsSection from './sections/ModelsSection';
 import OverviewSection from './sections/OverviewSection';
 import SecuritySection from './sections/SecuritySection';
 import SovereigntySection from './sections/SovereigntySection';
+import SupportSection from './sections/SupportSection';
 import UpdatesSection from './sections/UpdatesSection';
 import UsersSection from './sections/UsersSection';
-import type { AuditData, ControlCenterSnapshot, ControlCenterTab } from './types';
+import type { AuditData, ControlCenterSnapshot, ControlCenterTab, SupportSessionRecord } from './types';
 
 type NavGroupId = 'plataforma' | 'conhecimento' | 'governo';
 
@@ -70,6 +73,7 @@ const BASE_TABS: Array<{
   { id: 'sovereignty', label: 'Soberania Digital', group: 'governo', icon: Globe2 },
   { id: 'audit', label: 'Auditoria', group: 'governo', icon: FileText },
   { id: 'users', label: 'Utilizadores & Acessos', group: 'governo', icon: Users, adminOnly: true },
+  { id: 'support', label: 'Suporte & Diagnóstico', group: 'governo', icon: LifeBuoy, adminOnly: true },
 ];
 
 export default function ControlCenter() {
@@ -82,6 +86,7 @@ export default function ControlCenter() {
   const [error, setError] = useState('');
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [activeSupportSession, setActiveSupportSession] = useState<SupportSessionRecord | null>(null);
 
   const isAdminUser = user?.role?.toUpperCase() === 'ADMIN';
 
@@ -284,6 +289,27 @@ export default function ControlCenter() {
           </nav>
 
           <div className="flex min-w-0 flex-1 flex-col gap-5">
+            {isAdminUser && activeSupportSession && (
+              <div
+                data-testid="active-support-session-banner"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/50 bg-amber-500/15 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-100"
+              >
+                <span>
+                  <strong>Sessão de suporte ativa</strong> ({activeSupportSession.code_prefix}) — motivo: {activeSupportSession.reason}
+                </span>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => {
+                    void revokeSupportSession(activeSupportSession.id)
+                      .then(() => setActiveSupportSession(null))
+                      .catch((e) => setError(e instanceof Error ? e.message : 'Erro ao cortar sessão.'));
+                  }}
+                >
+                  Cortar sessão
+                </Button>
+              </div>
+            )}
             {error && (
               <div
                 role="alert"
@@ -359,6 +385,9 @@ export default function ControlCenter() {
                 )}
                 {activeTab === 'users' && isAdminUser && <UsersSection />}
                 {activeTab === 'updates' && isAdminUser && <UpdatesSection />}
+                {activeTab === 'support' && isAdminUser && (
+                  <SupportSection onActiveSessionChange={setActiveSupportSession} />
+                )}
 
                 <footer className="text-text-secondary flex flex-wrap items-center justify-between gap-2 pb-4 text-xs">
                   <span className="flex items-center gap-2">

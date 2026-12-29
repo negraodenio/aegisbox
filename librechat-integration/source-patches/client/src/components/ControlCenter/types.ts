@@ -12,7 +12,8 @@ export type ControlCenterTab =
   | 'sovereignty'
   | 'audit'
   | 'users'
-  | 'updates';
+  | 'updates'
+  | 'support';
 
 export interface ManagedUser {
   id: string;
@@ -96,6 +97,25 @@ export interface UpdatesStatusData {
   admin_notices: UpdateNoticeRecord[];
   last_check_at?: string | null;
   last_update_at?: string | null;
+}
+
+export interface SupportSessionRecord {
+  id: string;
+  status: 'active' | 'revoked' | 'expired' | string;
+  code_prefix: string;
+  created_by: string;
+  reason: string;
+  created_at: string;
+  expires_at: string;
+  ended_at?: string | null;
+  revoked_by?: string | null;
+  access_count: number;
+  last_access_at?: string | null;
+}
+
+export interface SupportSessionsData {
+  active_session: SupportSessionRecord | null;
+  sessions: SupportSessionRecord[];
 }
 
 export interface AccessGroupRecord {

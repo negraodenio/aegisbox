@@ -56,6 +56,11 @@ from .aegisbox.sovereignty import (
     VERIFICATION_VALUES,
     collect_sovereignty_snapshot,
 )
+from .aegisbox.support import (
+    SupportSessionError,
+    SupportSessionManager,
+    build_content_free_diagnostic_bundle,
+)
 from .aegisbox.update_manifest import TrustedKeyRing, UpdateVerificationError
 from .aegisbox.update_manager import UpdateManager, run_healthchecks
 from .auth import Auth, COOKIE
@@ -374,7 +379,27 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
             audit_callback=_update_audit,
         )
         application.state.control_center = control_center
+        def _support_audit(action: str, actor_id: str, metadata: dict) -> None:
+            if read_only_mode:
+                return
+            repo.append_audit(
+                source="support",
+                category="consented_support",
+                action=action,
+                resource=str(metadata.get("session_id") or "diagnostics"),
+                actor_id=actor_id,
+                result="warning" if "denied" in action else "success",
+                correlation_id="sup-" + uuid.uuid4().hex[:12],
+                metadata=metadata,
+                tenant_id=settings.namespace,
+            )
+
+        support_manager = SupportSessionManager(
+            settings.data_dir / "support",
+            audit_callback=_support_audit,
+        )
         application.state.update_manager = update_manager
+        application.state.support_manager = support_manager
         application.state.read_only_mode = read_only_mode
         if not read_only_mode:
             if getattr(settings, "tenancy_mode", "single-tenant") == "multi-tenant":
@@ -1328,6 +1353,86 @@ def create_app(settings=None, *, transport=None, start_worker=None, tcp_probe=No
         _require_updates_admin(user)
         try:
             return application.state.update_manager.acknowledge_notice(notice_id, actor_id=user["id"])
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from None
+
+    @application.get("/api/support/diagnostics/preview")
+    async def support_diagnostics_preview(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem gerar o diagnóstico de suporte.")
+        tid = resolve_verified_tenant(request, user)
+        bundle = build_content_free_diagnostic_bundle(
+            settings=settings,
+            catalog=application.state.catalog,
+            repo=application.state.repo,
+            update_manager=application.state.update_manager,
+            support_manager=application.state.support_manager,
+            tenant_id=tid,
+        )
+        if not read_only_mode:
+            application.state.repo.append_audit(
+                source="support",
+                category="consented_support",
+                action="support_diagnostic_generated",
+                resource="diagnostics",
+                actor_id=user["id"],
+                result="success",
+                correlation_id="diag-" + uuid.uuid4().hex[:12],
+                metadata={"schema_version": bundle["schema_version"]},
+                tenant_id=tid,
+            )
+        return bundle
+
+    @application.get("/api/support/sessions")
+    async def support_sessions_status(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem consultar sessões de suporte.")
+        return application.state.support_manager.get_status()
+
+    @application.post("/api/support/sessions")
+    async def support_sessions_create(request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem abrir sessões de suporte.")
+        data = await json_body(request)
+        try:
+            ttl = int(data.get("ttl_minutes") if data.get("ttl_minutes") is not None else 30)
+            return application.state.support_manager.create_session(
+                user["id"],
+                ttl_minutes=ttl,
+                reason=str(data.get("reason") or ""),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @application.post("/api/support/sessions/access")
+    async def support_sessions_access(request: Request):
+        data = await json_body(request) if (await request.body()) else {}
+        code = str(data.get("code") or request.headers.get("x-aegisbox-support-code") or "").strip()
+        try:
+            session = application.state.support_manager.verify_access_code(code, accessor="remote-support")
+        except SupportSessionError as exc:
+            raise HTTPException(403, f"[{exc.code}] {exc.message}") from None
+        bundle = build_content_free_diagnostic_bundle(
+            settings=settings,
+            catalog=application.state.catalog,
+            repo=application.state.repo,
+            update_manager=application.state.update_manager,
+            support_manager=application.state.support_manager,
+            tenant_id=settings.namespace,
+        )
+        return {"session": session, "diagnostics": bundle}
+
+    @application.post("/api/support/sessions/{session_id}/revoke")
+    async def support_sessions_revoke(session_id: str, request: Request):
+        user = await require_workspace_user(request)
+        if not application.state.auth.can_manage(user):
+            raise HTTPException(403, "Apenas administradores podem cortar sessões de suporte.")
+        try:
+            revoked = application.state.support_manager.revoke_session(session_id, actor_id=user["id"])
+            return {"session": revoked}
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from None
 
