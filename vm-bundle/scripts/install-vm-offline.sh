@@ -121,6 +121,10 @@ detect_ip() {
   echo "${ip}"
 }
 VM_IP="$(detect_ip)"
+SITE_ADDR="${VM_IP}"
+if [[ "${VM_IP}" == "127.0.0.1" ]]; then
+  SITE_ADDR="localhost"
+fi
 
 if [[ ! -f "${ENV_FILE}" ]]; then
   if ! command -v openssl >/dev/null 2>&1; then
@@ -130,6 +134,7 @@ if [[ ! -f "${ENV_FILE}" ]]; then
   umask 0177
   sed \
     -e "s|__IP_DA_VM__|${VM_IP}|g" \
+    -e "s|__SITE_ADDR__|${SITE_ADDR}|g" \
     -e "s|^MONGO_PASSWORD=.*|MONGO_PASSWORD=$(openssl rand -hex 24)|" \
     -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" \
     -e "s|^AEGISBOX_APP_DB_PASSWORD=.*|AEGISBOX_APP_DB_PASSWORD=$(openssl rand -hex 24)|" \
@@ -162,8 +167,12 @@ for i in $(seq 1 40); do
   [[ "${st}" == "healthy" ]] && break
   sleep 3
 done
-docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" --profile migrations run --rm --no-build migrations
-echo "[OK] Migrations aplicadas."
+docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" --profile migrations run --rm migrations
+echo "[OK] Migrations PostgreSQL aplicadas."
+
+echo "[INFO] A provisionar catálogo SQLite (idempotente)..."
+docker compose -p "${PROJECT}" -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" run --rm --no-deps --entrypoint python talk_data -m talk_to_data.catalog_provisioning
+echo "[OK] Catálogo SQLite provisionado."
 
 # 6. Subir stack completa (zero pulls, zero builds)
 echo "[6/7] A iniciar toda a stack AegisBox v2.2.0..."

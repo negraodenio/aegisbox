@@ -59,9 +59,10 @@ echo "[4/7] Construindo imagens AegisBox e pré-carregando auxiliar de backup of
 docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" build
 docker pull debian:bookworm-slim || echo "AVISO: não foi possível pré-carregar debian:bookworm-slim; faça 'docker pull debian:bookworm-slim' antes de ativar o firewall offline." >&2
 
-echo "[5/7] Aplicando migrations PostgreSQL (002-006) e papéis runtime..."
+echo "[5/7] Aplicando migrations PostgreSQL (002-006), papéis runtime e catálogo SQLite..."
 docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" up -d vectordb
 docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" --profile migrations run --rm migrations
+docker compose -p aegisbox -f "${ROOT_DIR}/compose.linux.yaml" run --rm --no-deps --entrypoint python talk_data -m talk_to_data.catalog_provisioning
 
 echo "[6/7] Configurando arranque automático (systemd + watchdog + timers)..."
 SYSTEMD_READY=0

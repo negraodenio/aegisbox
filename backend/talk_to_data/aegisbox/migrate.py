@@ -94,7 +94,7 @@ def _runtime_secret(key: str) -> str:
     return value
 
 
-def _create_role(conn, name: str, password: str):
+def _create_role(conn, name: str, password: str, *, allow_public_langchain_tables: bool = False):
     ident, literal = sql.Identifier(name), sql.Literal(password)
     with conn.cursor() as cur:
         cur.execute("SELECT oid FROM pg_roles WHERE rolname = %s", (name,))
@@ -103,10 +103,18 @@ def _create_role(conn, name: str, password: str):
             cur.execute("SELECT count(*) FROM pg_auth_members WHERE member = %s", (row[0],))
             if cur.fetchone()[0]:
                 raise RuntimeError(f"O papel runtime {name} tem memberships e não pode ser usado.")
-            cur.execute(
-                "SELECT count(*) FROM pg_class WHERE relowner = %s AND relkind IN ('r','p')",
-                (row[0],),
-            )
+            if allow_public_langchain_tables:
+                cur.execute(
+                    "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE c.relowner = %s AND c.relkind IN ('r','p') "
+                    "AND NOT (n.nspname = 'public' AND c.relname IN ('langchain_pg_collection', 'langchain_pg_embedding'))",
+                    (row[0],),
+                )
+            else:
+                cur.execute(
+                    "SELECT count(*) FROM pg_class WHERE relowner = %s AND relkind IN ('r','p')",
+                    (row[0],),
+                )
             if cur.fetchone()[0]:
                 raise RuntimeError(f"O papel runtime {name} já é proprietário de tabelas.")
             cur.execute(sql.SQL("ALTER ROLE {} WITH LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD {}").format(ident, literal))
@@ -140,7 +148,7 @@ def _provision_roles(conn):
     if len({app, scanner, rag}) != 3:
         raise RuntimeError("Os papéis app, scanner e rag devem ser distintos.")
     for name, env_key in roles:
-        _create_role(conn, name, _runtime_secret(env_key))
+        _create_role(conn, name, _runtime_secret(env_key), allow_public_langchain_tables=(name == rag))
         with conn.cursor() as cur:
             cur.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(dbname), sql.Identifier(name)))
 
@@ -155,6 +163,7 @@ def _provision_roles(conn):
         _grant_table(conn, scanner, SCHEMA_NAME, table, ("SELECT", "INSERT", "UPDATE", "DELETE"))
     for role in (app, scanner):
         _grant_table(conn, role, SCHEMA_NAME, "schema_migrations", ("SELECT",))
+    _grant_table(conn, app, "aegisbox_knowledge", "schema_migrations", ("SELECT",))
     for table in ("scanners", "compliance_frameworks"):
         _grant_table(conn, app, SCHEMA_NAME, table, ("SELECT",))
     _grant_table(conn, app, SCHEMA_NAME, "tenant_memberships", ("SELECT",))

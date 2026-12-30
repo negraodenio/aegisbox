@@ -85,6 +85,8 @@ services:
       RAG_PORT: "8000"
       RAG_UPLOAD_DIR: /app/uploads/
       VECTOR_DB_TYPE: pgvector
+      DB_HOST: vectordb
+      DB_PORT: "5432"
       POSTGRES_DB: librechat_rag
       PGVECTOR_CREATE_EXTENSION: "false"
       POSTGRES_USER: ${AEGISBOX_RAG_DB_USER:-aegisbox_rag}
